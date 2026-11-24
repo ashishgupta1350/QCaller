@@ -14,6 +14,12 @@
    See https://developer.android.com/about/versions/12/backup-restore
 -->
 <full-backup-content>
+    <exclude domain="file" path="recordings/" />
+    <exclude domain="file" path="drive-diagnostics/" />
+    <exclude domain="sharedpref" path="spam_feed.xml" />
+    <exclude domain="database" path="drive_backup.db" />
+    <exclude domain="database" path="drive_backup.db-wal" />
+    <exclude domain="database" path="drive_backup.db-shm" />
     <!--
    <include domain="sharedpref" path="."/>
    <exclude domain="sharedpref" path="device.xml"/>

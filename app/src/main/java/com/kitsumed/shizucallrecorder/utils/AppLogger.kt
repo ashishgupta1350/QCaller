@@ -133,7 +133,7 @@ object AppLogger {
             val className = element.className
             if (className == loggerClassName) continue // Skip AppLogger itself
             // The first class in the stack from our app
-            if (className.startsWith(BuildConfig.APPLICATION_ID)) {
+            if (className.startsWith(BuildConfig::class.java.name.substringBeforeLast('.') + ".")) {
                 return formatTag(formatClassName(className))
             }
         }

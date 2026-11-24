@@ -12,7 +12,6 @@ import android.app.Service
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.os.RemoteException
-import androidx.documentfile.provider.DocumentFile
 import com.kitsumed.shizucallrecorder.IRecordingCallback
 import com.kitsumed.shizucallrecorder.IShellService
 import com.kitsumed.shizucallrecorder.R
@@ -20,7 +19,7 @@ import com.kitsumed.shizucallrecorder.data.AppPreferences
 import com.kitsumed.shizucallrecorder.data.call.EnrichedCallData
 import com.kitsumed.shizucallrecorder.data.recording.RecordingFailure
 import com.kitsumed.shizucallrecorder.data.recording.RecordingPlan
-import com.kitsumed.shizucallrecorder.system.storage.SafHelper
+import com.kitsumed.shizucallrecorder.system.storage.RecordingStorage
 import com.kitsumed.shizucallrecorder.utils.AppLogger
 import com.kitsumed.shizucallrecorder.utils.RecordingFileNameFormatter
 
@@ -96,8 +95,6 @@ class RecordingSession(
     private val recordingCallback = object : IRecordingCallback.Stub() {
         override fun onRecordingFailure(error: RecordingFailure) {
             AppLogger.e("Remote recording engine reported failure with error: $error")
-            // Release resources and notify listener about failure
-            release()
             listener.onSessionFailed(error)
         }
     }
@@ -105,27 +102,20 @@ class RecordingSession(
     init {
         val folderUri = AppPreferences(context).getRecordingFolderUri()
 
-        if (!SafHelper.isFolderValid(context, folderUri)) {
-            throw InitializationException(
-                userFriendlyMessage = context.getString(R.string.recording_error_folder_missing),
-                technicalLogMessage = "Cannot start recording: selected output folder is missing, invalid, or inaccessible."
-            )
-        }
-
         val fileName = RecordingFileNameFormatter.formatFileName(
             context,
             initializationMetadata,
             plan.codec
         )
 
-        val safResult = SafHelper.createAudioFile(
+        val safResult = RecordingStorage.create(
             context,
             folderUri,
             fileName,
             plan.codec.mimeType
         ) ?: throw InitializationException(
             userFriendlyMessage = context.getString(R.string.recording_error_file_creation),
-            technicalLogMessage = "Failed to create audio file in SAF storage."
+            technicalLogMessage = "Failed to create a recording file."
         )
 
         currentRecordingUri = safResult.uri
@@ -165,9 +155,7 @@ class RecordingSession(
      * **This method should be called when the recording session is no longer needed.**
      */
     fun release() {
-        runCatching {
-            shellService?.stopRecording()
-        }
+        runCatching { shellService?.stopRecording() }
 
         /*
          * The ShellRecordingEngine closes the FD after finalization.
@@ -190,7 +178,7 @@ class RecordingSession(
         release()
         currentRecordingUri?.let { uri ->
             try {
-                DocumentFile.fromSingleUri(context, uri)?.delete()
+                RecordingStorage.delete(context, uri)
             } catch (e: Exception) {
                 AppLogger.w("Failed to delete incomplete recording file.", e)
             }

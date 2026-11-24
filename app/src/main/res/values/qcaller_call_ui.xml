@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_default_phone">Default phone app</string>
+    <string name="settings_default_phone_active">QCaller is your default phone app</string>
+    <string name="settings_default_phone_prompt">Use QCaller for incoming and outgoing calls</string>
+    <string name="call_channel_incoming">Incoming calls</string>
+    <string name="call_channel_ongoing">Ongoing calls</string>
+    <string name="call_incoming">Incoming call</string>
+    <string name="call_ongoing">Ongoing call</string>
+    <string name="call_outgoing">Outgoing call</string>
+    <string name="call_missed">Missed call</string>
+    <string name="call_recent_entry">Call</string>
+    <string name="call_held">On hold</string>
+    <string name="call_spam">Suspected spam</string>
+    <string name="call_unknown">Unknown caller</string>
+    <string name="call_answer">Answer</string>
+    <string name="call_decline">Decline</string>
+    <string name="call_end">End call</string>
+    <string name="call_mute">Mute</string>
+    <string name="call_unmute">Unmute</string>
+    <string name="call_hold">Hold</string>
+    <string name="call_resume">Resume</string>
+    <string name="call_audio">Audio</string>
+    <string name="call_earpiece">Earpiece</string>
+    <string name="call_bluetooth">Bluetooth</string>
+    <string name="call_headset">Headset</string>
+    <string name="call_speaker">Speaker</string>
+    <string name="call_choose_sim">Choose a SIM</string>
+    <string name="call_recent_title">Recent calls with this number</string>
+    <string name="call_first_time">First time caller</string>
+    <string name="call_recent_unavailable">Call history unavailable</string>
+    <string name="call_recent_format">%1$s &#183; %2$s</string>
+    <string name="transcript_notification_channel">Completed transcripts</string>
+    <string name="transcript_notification_ready">Transcript ready</string>
+    <string name="transcript_notification_open">View transcript</string>
+    <string name="transcription_keep_working">Keep working</string>
+    <string name="transcription_queued">Queued. Transcription starts when you’re online.</string>
+</resources>

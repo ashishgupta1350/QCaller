@@ -15,7 +15,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -116,7 +115,7 @@ class RecordingNotificationHelper(private val context: Context) {
         when (state) {
             is RecordingServiceState.Starting -> {
                 titleRes = R.string.recording_standby_notification_title
-                contentRes = R.string.recording_notification_waiting_shizuku
+                contentRes = R.string.archive_preparing_recording
                 actionIcon = null
                 actionText = null
                 actionIntentAction = null
@@ -156,7 +155,6 @@ class RecordingNotificationHelper(private val context: Context) {
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID_SERVICE)
             .setSmallIcon(R.drawable.ic_mic)
-            .setLargeIcon(BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher))
             .setContentTitle(context.getString(titleRes))
             .setContentText(context.getString(contentRes))
             .setSubText(context.getString(subRes))
@@ -270,7 +268,6 @@ class RecordingNotificationHelper(private val context: Context) {
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID_POST_RECORDING_FILE_ACTIONS)
             .setSmallIcon(R.drawable.ic_audio_file)
-            .setLargeIcon(BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher))
             .setContentTitle(context.getString(R.string.post_recording_notification_title))
             .setContentText(callerText)
             .setAutoCancel(true)

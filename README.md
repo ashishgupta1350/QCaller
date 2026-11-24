@@ -1,103 +1,62 @@
-# ShizuCallRecorder
-[![GitHub Repo stars](https://img.shields.io/github/stars/kitsumed/ShizuCallRecorder?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHRpdGxlPnN0YXI8L3RpdGxlPjxwYXRoIGQ9Ik0xMiwxNy4yN0wxOC4xOCwyMUwxNi41NCwxMy45N0wyMiw5LjI0TDE0LjgxLDguNjJMMTIsMkw5LjE5LDguNjJMMiw5LjI0TDcuNDUsMTMuOTdMNS44MiwyMUwxMiwxNy4yN1oiIGZpbGw9IndoaXRlIiAvPjwvc3ZnPg%3D%3D&labelColor=gray&color=gold)](https://github.com/kitsumed/ShizuCallRecorder/graphs/traffic)
-[![Download ShizuCallRecorder on Github - All Downloads Stats](https://img.shields.io/github/downloads/kitsumed/ShizuCallRecorder/total?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHRpdGxlPmRvd25sb2FkPC90aXRsZT48cGF0aCBkPSJNNSwyMEgxOVYxOEg1TTE5LDlIMTVWM0g5VjlINUwxMiwxNkwxOSw5WiIgZmlsbD0id2hpdGUiIC8%2BPC9zdmc%2B&label=Downloads&labelColor=gray&color=gold&)](https://github.com/kitsumed/ShizuCallRecorder/releases/)
-[![GitHub Release](https://img.shields.io/github/v/release/kitsumed/ShizuCallRecorder?sort=semver&display_name=tag&style=for-the-badge&logo=testcafe&logoColor=white&label=Latest%20Release&labelColor=gray&color=blue)](https://github.com/kitsumed/ShizuCallRecorder/releases/latest)
-[![GitHub Actions Workflow Status](https://img.shields.io/github/actions/workflow/status/kitsumed/ShizuCallRecorder/build-app.yml?style=for-the-badge&label=Build%20Workflow)](https://github.com/kitsumed/ShizuCallRecorder/actions/workflows/build-app.yml)
+# QCaller
 
-[![Download ShizuCallRecorder on F-Droid - All Time Downloads](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fgithub.com%2Fkitswas%2Ffdroid-metrics-dashboard%2Fraw%2Frefs%2Fheads%2Fmain%2Fprocessed%2Ftotal%2Fcom.kitsumed.shizucallrecorder.json&query=%24.total_downloads&logo=fdroid&label=Downloads%20(F-Droid)&color=gold&style=for-the-badge
-)](https://f-droid.org/packages/com.kitsumed.shizucallrecorder/)
-[![Download ShizuCallRecorder on IzzyOnDroid - Yearly Downloads](https://img.shields.io/badge/dynamic/json?url=https://dlstats.izzyondroid.org/iod-stats-collector/stats/basic/yearly/rolling.json&query=$.['com.kitsumed.shizucallrecorder']&logo=android&style=for-the-badge&label=Yearly%20downloads%20(IzzyOnDroid)&color=gold)](https://apt.izzysoft.de/packages/com.kitsumed.shizucallrecorder)
+[Download QCaller for Android](https://github.com/ashishgupta1350/QCaller/releases/latest/download/QCaller.apk) · [Release notes](https://github.com/ashishgupta1350/QCaller/releases)
 
-The first **non-root FOSS call recorder app for Android 11+**! ShizuCallRecorder empowers ADB through Shizuku to use an [advanced list of permissions given to the shell application](https://cs.android.com/search?q=com.android.shell%20file:%2Fpackages%2FShell%2FAndroidManifest.xml). It is free, without ads, respect your privacy, and try to apply the best security practices.
+QCaller is an Android 11+ dial pad, SMS viewer, call blocker, and recording library. It is a GPL-licensed fork of [ShizuCallRecorder](https://github.com/kitsumed/ShizuCallRecorder) at revision `fc637e2c979ef1afe54215104f53606f329a3bbd`. The original copyright and [license terms](LICENSE) apply.
 
-> [!TIP]
-> **Official Resources:** [Troubleshooting Guide](https://kitsumed.github.io/ShizuCallRecorder/troubleshooting) | [Project Creation History](https://kitsumed.github.io/ShizuCallRecorder/introduction)
+| Tab | What it does |
+| --- | --- |
+| Phone | Switch between Keypad, Recents, and Contacts. Choose QCaller as Android’s default phone app for incoming and outgoing call controls. |
+| Messages | Read received and sent SMS after granting access and open the phone’s messaging app to reply. |
+| Recordings | Play, transcribe, and share local files and link the phone’s existing recorder folder. |
+| Settings | Manage spam screening and blocked numbers, reopen Permissions and setup, change the local recording folder, and control incoming and outgoing recording. |
 
+**Phone menu** opens recents editing, contact-card scanning, block filters, contact tools, and Settings. Hold a saved key from **2–9** to speed dial. The contact-card scanner recognizes Latin-script text on the phone and lets you correct the fields before opening Android Contacts to save. Contacts can be filtered by favorite or group, searched, or reviewed for entries sharing the same phone number. Removing call-history entries and merging contacts require confirmation and the corresponding Android permissions.
 
-**This app main focus are Cellular/VoLTE calls, however, we do attempt to support Wifi-Calling and VoIP when possible**. Third-party app support ***is not guaranteed***, they may work provided they use Android Telecom.
+**Settings** includes speed dial, call recording, incoming edge lighting, and calling, carrier, and SIM links. Android provides the hardware-button answer and end-call controls. Edge lighting applies to eligible calls passed to QCaller for screening and requires permission to display over other apps.
 
-## Features
+## App updates
 
-- Records **both sides of phone calls** (incoming and outgoing)
-    - Should work even when using Bluetooth or a remote headset
-- **Separate uplink and downlink audio** inside a stereo recording
-- **Cellular/VoLTE capture**, with **best-effort support for *VoIP*** (and third-party apps) ***starting* Android 14+**
-- **Security** toggles to **manage Shizuku on/off state**
-    - An attempt to reduce the potential attack surface introduced by Shizuku
-    - Helps with apps that detect / yells at you when USB Debugging or Shizuku is enabled
-- **Automatic call recording** option with basic **exclusion rules**:
-    - Ignore anonymous calls
-    - Ignore specific contacts
-    - Ignore all contacts
-- Multiple codecs available: **Opus**, **AAC**, **HE-AAC-v1**, and more!
-- The app runs only on phone event changes, no persistent background process and notifications
+QCaller checks GitHub for stable releases in the background and can notify you when an update is available. Open **Settings → About → Check for updates** to check manually. The APK must match the installed app’s package and signing certificate. Android may ask for permission to install updates from QCaller.
 
-## Requirements
-- **Android 12** or more recent*.
-    - **Look at the *Android Tested Versions* table** for more informations on limitations.
-- [Shizuku](https://github.com/thedjchi/Shizuku)* (we recommend [thedjchi](https://github.com/thedjchi) fork)
+Publish a stable GitHub release tagged `v<versionName>` with a signed asset named `QCaller.apk`. Increment both Android version fields and use the same signing key for each release.
 
-<details>
-<summary><b>Android Tested Versions</b></summary>
-<b>I cannot extensively test all of these versions, so issues may arise. This table may change as more testing by other users is done.</b>
-    
-| Android Version | Supported | Note                                  |
-|-----------------|-----------|---------------------------------------|
-| 11              |**Limited**|**[Need Unlocked Screen](https://github.com/Genymobile/scrcpy/blob/3fcc177da5b6b4514d0e8e8d90d7d58d6731eac9/server/src/main/java/com/genymobile/scrcpy/audio/AudioDirectCapture.java#L56-L68)**, ⚠️No VoIP Support|
-| 12              | **Basic** |  ⚠️No VoIP Support  (Pixel may work) |
-| 13              | **Basic** |  ⚠️No VoIP Support  (Pixel may work) |   
-| 14              | Yes       |                                      |
-| 15              | Yes       |                                      |
-| 16              | Yes       |                                      |
-| 17              | Yes       |                                      |
+## Incoming caller ID and spam
 
-</details>
+Open **Settings → Block and filter** to enable Call screening. Allow **Display over other apps** for the incoming call bar. Blue means the caller is unflagged. Red distinguishes blocked numbers, on-device spam marks, matches from a loaded list, and failed carrier caller-ID verification. Android decides which calls are passed to screening, including how it handles private or withheld callers. When the bar cannot be shown, QCaller uses a caller-ID notification if notifications are allowed.
 
-> [!IMPORTANT]  
-> This application makes use of hidden internal Android APIs. As such, it is prone to breaking in new Android releases or due to specific OEM modifications to the source code.
+Open **Spam data sources** to import a trusted CSV or enter a licensed HTTPS feed for daily updates. Use one flagged number per line with an optional label after a comma. E.164 numbers such as `+91…` are preferred. The previous list stays available if a refresh fails. The caller lookup runs locally. Truecaller uses community reports for its own list, while [tellows offers a partner score-list feed](https://www.tellows.in/s/about-en/tellows-api-partnership-program). There is no shared third-party list bundled in this build.
 
-## Installation
+## Set up on a phone
 
-**Please follow the installation and configuration instructions in the our [documentation](https://kitsumed.github.io/ShizuCallRecorder/configuration)** under **Installation & Configuration**. 
+1. Install the APK and open **QCaller**. Tap **Continue setup** to review Android’s permission prompts and choose a spam screening app. On phones with recording available, setup also asks for background activity. Android’s installer must allow the restricted SMS and call-log permissions.
+2. Automatic recording defaults to on for incoming and outgoing calls when recording is available. QCaller creates its private recording folder on first launch. Find the audio in **Recordings → On this phone** or change the destination in **Settings**. To finish skipped authorization steps later, open **Settings → Permissions and setup**.
+3. With everyone’s consent, test one answered incoming call and one outgoing call. Play each recording and check both voices. The recorder adds no spoken notice to the call. Any separate announcement made by the system dialer follows that dialer’s own behavior.
+4. If your phone already records calls, use **Recordings → Link phone recordings** and select the phone’s call recording folder. On supported OnePlus devices, this can be **Music → Recordings → Call Recordings**. Existing files appear in the list. Use **Share recording** to open Android’s share sheet for an individual file.
+5. In **Settings → Block and filter**, tap **Enable call screening**, pick QCaller, and add numbers you want blocked. Include the country code for international numbers. The blocklist stays on the phone and uses Android’s incoming call-screening role.
 
-You can download the latest version [here](https://github.com/kitsumed/ShizuCallRecorder/releases/latest).
+Play distribution of a build with SMS and call-history permissions has [additional requirements](https://developer.android.com/guide/topics/permissions/default-handlers). Android decides which calls are eligible for [screening](https://developer.android.com/reference/android/telecom/CallScreeningService).
 
-## Contributing
+## Recording deployment
 
-Please see the [contributing](./CONTRIBUTING.md) guide.
+This build uses [Shizuku](https://shizuku.rikka.app/guide/setup/) as its recording backend. It must be installed and running on eligible devices for two-way call capture. The app UI reports whether recording is available. The [upstream troubleshooting guide](https://kitsumed.github.io/ShizuCallRecorder/troubleshooting) covers firmware and audio routing.
 
-<details>
-  <summary><strong>Translation hosting generously provided by <a href="https://hosted.weblate.org/engage/shizucallrecorder/">Weblate</a></strong>.</summary>
-  <p align="left">
-    <p><strong>NOTE:</strong> By default, Weblate will use your account creation email when making commits to GitHub (to give you credits). This would leak your email address, you can change this behavior in your account settings.</p>
-    <a href="https://hosted.weblate.org/engage/shizucallrecorder/">
-      <img src="https://hosted.weblate.org/widget/shizucallrecorder/horizontal-auto.svg" alt="Traduction Stats">
-    </a>
-  </p>
-</details>
+## Google Drive backup
 
-## License
-The software is licensed under the [GNU General Public License, version 3 (GPL-3.0)](LICENSE). ⚠️ **Additional terms** under GNU GPL version 3 Section 7 are at the end of the file.
- - This License does not grant any rights in the trademarks, service marks, or logos of any Contributor.
- - *As example, the name "`ShizuCallRecorder`" and `com.kitsumed.shizucallrecorder` are the property of the copyright holder **kitsumed***.
+Open **Settings → Google Drive backup** and connect the Google account with edit access to
+**CallRecordings-Folder-OG**. In Google's picker, search for the folder name, touch and hold its tile,
+and tap **Insert**. QCaller backs up newly finalized recordings and uploads queued audio when the phone
+reconnects. Existing recordings stay on the phone. Drive copies inherit the destination folder's sharing.
 
-I decided to use the **GPL-3.0** license, as no other open-source/FOSS call recording app for non-rooted devices on Android 11+ exists yet, and I want to ensure that any potential future alternatives derived from this project remain FOSS.
+Use **Send test recording** to upload a short synthetic WAV. QCaller verifies matching file content in
+Drive before uploading and reuses the same Drive file ID when retrying an interrupted upload.
 
-## Disclaimer
-**Recording phone calls may be subject to complex and varying laws in different countries and jurisdictions.** For example, you may need to **ensure you have consent** from all parties before recording conversations. The **developers and contributors are not responsible** for any misuse or legal consequences arising from the use of this application.
-You can **learn more on Wikipedia at**: [Telephone call recording laws](https://en.wikipedia.org/wiki/Telephone_call_recording_laws).
+## Call transcription
 
-**If you are legally required to inform or ask someone for consent before recording**, please note that the application **DOES NOT handle this for you**.
-In some cases, certain features, like automatic call recording, may not be legally allowed. It is your responsibility to ensure compliance with applicable laws. **This is not legal advice**. Please **consult a legal professional for guidance** regarding your specific situation.
+Add Gemini API keys and an optional Groq key under **Settings → Transcription**. In **Recordings**, open the recording’s three-dot menu and choose **Transcribe**. After you confirm, QCaller uses Gemini 3.5 Transcribe and switches between available Gemini keys as needed. When Gemini fails and a Groq key is configured, Groq Whisper Large V3 Turbo transcribes the remaining audio. Gemini 3.6 Flash summarizes the combined transcript when a Gemini key is available. **Call notes** opens on the **Summary** tab and lets you view and copy either the summary or the transcript. To update a saved summary, use **Regenerate summary** in that tab. Summaries default to English. In Settings you can choose the language spoken on the call. QCaller saves results locally and encrypts the keys using Android Keystore.
 
-> [!CAUTION]
-> ### **APPLICATION BEHAVIOR**
-> Due to the evolving Android ecosystem and varying hardware (OEMs), this software is subject to **non-deterministic behavior**:
-> * **Concurrent Calls:** The app may fail to detect transitions (e.g., while in a call, a second incoming call arrives, or switching between held calls). In these scenarios, the application may **continue to record audio into a single continuous file** without separate notifications or new notifications prompts for subsequent callers.
-> * **Filter Logic Limitations**: **Due to Android privacy-driven restrictions on real-time phone number access**, the app may relies, depending on the call detection mode, on fetching deprecated or unstable values. Theses initial check could be used to decide whether to automatically record based on your settings. **In cases where we receive the value too late, receive invalid data, or receive no data, the application is likely to consider the call as "anonymous" in its decision process**.
-> * **Unforeseen Failures:** Future OS updates, bugs, design choices in the app, or undocumented system behaviors may cause the app to start and/or continue recording, or fail, in a unexpected manner.
->
-> ### **USER AWARENESS**
-> Because deterministic behavior of the application cannot be guaranteed, it is your responsibility to:
-> 1. Ensure the recording behavior and your application settings aligns with your intent and the specific requirements in your jurisdiction.
-> 2. **Monitor the app's behavior** on your specific device. If you observe any behavior that does not comply with your local laws, you **must immediately cease any activity that constitutes a legal infraction** (For example, hanging up the call, deleting the audio files, etc).
+Use a free-tier Google AI Studio project for free quota. Google may use free-tier submissions to improve its products. QCaller sends long recordings as parts of up to five minutes and waits between requests to accommodate Gemini’s per-minute quota. Each part uses its own transcription request. [Gemini audio transcription](https://aistudio.google.com/docs/transcribe) · [Gemini pricing](https://aistudio.google.com/docs/pricing#gemini-3.5-transcribe)
+
+## Build the APK
+
+Use JDK 17+, Android SDK 37, and Gradle 9.8.2. Set `ANDROID_HOME` to the Android SDK folder, then run `gradle :app:assembleDebug`. The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.

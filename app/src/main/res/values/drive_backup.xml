@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="drive_title">Google Drive backup</string>
+    <string name="drive_explanation">Connect once to back up new call recordings automatically. Uploads wait for an internet connection. Earlier recordings stay on this phone.</string>
+    <string name="drive_sharing">Anyone with the folder link may be able to access backed-up recordings, depending on the folder’s sharing settings.</string>
+    <string name="drive_picker_tip">In Google’s picker, touch and hold your backup folder, then tap Insert.</string>
+    <string name="drive_connect">Connect and enable backup</string>
+    <string name="drive_reconnect">Reconnect Google Drive</string>
+    <string name="drive_counts">%1$d queued · %2$d backed up</string>
+    <string name="drive_duplicates">Already in Drive: %1$d</string>
+    <string name="drive_unavailable">%1$d files were removed or couldn’t be read.</string>
+    <string name="drive_sync">Sync now</string>
+    <string name="drive_test">Send test recording</string>
+    <string name="drive_test_queued">Test audio is queued. Check for “QCaller backup test.wav” in Drive.</string>
+    <string name="drive_disconnect">Turn off backup</string>
+    <string name="drive_action_error">Couldn’t change Drive backup. Try again.</string>
+    <string name="drive_registration_error">Google hasn’t authorized this QCaller build for Drive backup.</string>
+    <string name="drive_network_error">Couldn’t reach Google Drive. Check your internet connection.</string>
+    <string name="drive_pick_error">Google couldn’t connect Drive backup. Try selecting the account that owns the backup folder.</string>
+    <string name="drive_selection_error">Select one backup folder to continue.</string>
+    <string name="drive_folder_error">QCaller couldn’t write to the backup folder. Try the Google account that owns it or has edit access.</string>
+    <string name="drive_reconnect_error">Reconnect Google Drive to continue backing up queued recordings.</string>
+    <string name="drive_retry_error">Drive couldn’t finish the upload. QCaller will retry automatically.</string>
+    <string name="drive_quota_error">Google Drive storage is full. Uploads will retry after space is freed.</string>
+    <string name="drive_storage_error">QCaller couldn’t access a local recording. Check access to your recording folder.</string>
+</resources>

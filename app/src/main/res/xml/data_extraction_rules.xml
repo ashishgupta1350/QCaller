@@ -13,11 +13,25 @@
 -->
 <data-extraction-rules>
     <cloud-backup>
+        <exclude domain="file" path="recordings/" />
+        <exclude domain="file" path="drive-diagnostics/" />
+        <exclude domain="sharedpref" path="spam_feed.xml" />
+        <exclude domain="database" path="drive_backup.db" />
+        <exclude domain="database" path="drive_backup.db-wal" />
+        <exclude domain="database" path="drive_backup.db-shm" />
         <!-- TODO: Use <include> and <exclude> to control what is backed up.
         <include .../>
         <exclude .../>
         -->
     </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="recordings/" />
+        <exclude domain="file" path="drive-diagnostics/" />
+        <exclude domain="sharedpref" path="spam_feed.xml" />
+        <exclude domain="database" path="drive_backup.db" />
+        <exclude domain="database" path="drive_backup.db-wal" />
+        <exclude domain="database" path="drive_backup.db-shm" />
+    </device-transfer>
     <!--
     <device-transfer>
         <include .../>

@@ -61,12 +61,12 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.kitsumed.shizucallrecorder"
+        applicationId = "com.callarchive.phone"
         minSdk = 30
         targetSdk = 37
         // Keep theses two values hard-coded here and update them per version. (To keep F-Droid compatibility since their parser is very basic)
-        versionCode = 20
-        versionName = "2.0.0"
+        versionCode = 40
+        versionName = "0.4.15"
     }
     signingConfigs {
         // Signing config for CI environments.
@@ -166,6 +166,10 @@ aboutLibraries {
 }
 
 dependencies {
+    implementation(libs.androidx.work)
+    implementation(libs.google.auth)
+    implementation(libs.mlkit.card.text)
+    implementation(libs.commonmark)
     // AndroidX Core & Lifecycle
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.documentfile)

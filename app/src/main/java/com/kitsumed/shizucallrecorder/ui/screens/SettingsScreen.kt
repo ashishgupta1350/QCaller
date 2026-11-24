@@ -64,6 +64,7 @@ import com.kitsumed.shizucallrecorder.data.AppPreferences
 import com.kitsumed.shizucallrecorder.services.callDetection.CallDetectionMode
 import com.kitsumed.shizucallrecorder.system.PersistentFolderPickerContract
 import com.kitsumed.shizucallrecorder.system.openGithubReportIssue
+import com.kitsumed.shizucallrecorder.system.openGithub
 import com.kitsumed.shizucallrecorder.system.openGithubWiki
 import com.kitsumed.shizucallrecorder.system.storage.SafHelper
 import com.kitsumed.shizucallrecorder.system.takePersistableFolderPermission
@@ -194,14 +195,6 @@ fun SettingsContent(
             verticalArrangement = Arrangement.spacedBy(24.dp)
         ) {
             item {
-                Text(
-                    text = stringResource(R.string.general_settings),
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            item { AboutSection(versionString = actions.getAppVersion()) }
-            item {
                 RecordingSection(
                     preferences = preferences,
                     updateTrigger = updateTrigger,
@@ -215,6 +208,7 @@ fun SettingsContent(
             item { SecuritySection(preferences, updateTrigger, actions) }
             item { VisualSection(preferences, updateTrigger, actions) }
             item { DebugSection(preferences, updateTrigger, actions, onExportLogs) }
+            item { AboutSection(versionString = actions.getAppVersion()) }
             item {  } // extra padding at bottom
         }
     }
@@ -243,11 +237,11 @@ private fun AboutSection(versionString: String) {
     val context = LocalContext.current
 
     var showLicensesDialog by remember() { mutableStateOf(false) }
-    var showSponsorScreen by remember() { mutableStateOf(false) }
 
     SettingsSection(title = stringResource(R.string.settings_section_about)) {
         ListItem(
             headlineContent = { Text(versionString) },
+            supportingContent = { Text(stringResource(R.string.archive_fork)) },
             colors = ListItemDefaults.colors(containerColor = Color.Transparent)
         )
         Row(
@@ -264,26 +258,11 @@ private fun AboutSection(versionString: String) {
             ) { Text(stringResource(R.string.settings_view_licenses)) }
         }
         Button(
-            onClick = { showSponsorScreen = true },
+            onClick = { context.openGithub() },
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 4.dp)
-        ) { Text(stringResource(R.string.sponsor_title)) }
-    }
-
-    if (showSponsorScreen) {
-        Dialog(
-            onDismissRequest = { showSponsorScreen = false },
-            properties = DialogProperties(
-                usePlatformDefaultWidth = false, // False for edge-to-edge, since our SponsorScreen take full screen
-                decorFitsSystemWindows = false,
-                dismissOnClickOutside = false,
-                dismissOnBackPress = true,
-
-            )
-        ) {
-            SponsorScreen(onDismiss = { showSponsorScreen = false })
-        }
+        ) { Text(stringResource(R.string.archive_upstream)) }
     }
 
     // Handle license dialog

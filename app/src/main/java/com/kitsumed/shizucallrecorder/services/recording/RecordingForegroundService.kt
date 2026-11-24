@@ -15,7 +15,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.content.IntentCompat
-import androidx.documentfile.provider.DocumentFile
+import com.kitsumed.shizucallrecorder.system.storage.RecordingStorage
 import com.kitsumed.shizucallrecorder.IShellService
 import com.kitsumed.shizucallrecorder.R
 import com.kitsumed.shizucallrecorder.data.AppPreferences
@@ -119,7 +119,7 @@ class RecordingForegroundService : Service() {
             AppLogger.w( "Received callback from ShizukuConnectionManager: Shizuku disconnected unexpectedly. Stopping recording service...")
             // Handle cleanup if the service dies during recording
             if (_serviceState.value.isRecordingActive) {
-                notificationHelper.showErrorNotification(getString(R.string.recording_error_shizuku_disconnected_unexpectedly))
+                notificationHelper.showErrorNotification(getString(R.string.archive_recording_failed))
                 stopRecordingSessionAndService()
             }
         }
@@ -192,14 +192,14 @@ class RecordingForegroundService : Service() {
                         startNewRecordingSession(service, currentMeta)
                     } catch (e: SecurityException) { // Shizuku permission not granted
                         AppLogger.e( "Shizuku permission was denied / not granted", e)
-                        notificationHelper.showErrorNotification(getString(R.string.recording_shizuku_permission_denied))
+                        notificationHelper.showErrorNotification(getString(R.string.archive_recording_failed))
                         stopRecordingSessionAndService()
                     } catch (e: Exception) { // Shizuku not running or other binding connection errors
                         // Don't catch coroutine cancellations, they are used for cleanup. This creates a false error notification when everything's fine.
                         if (e is CancellationException) throw e
 
                         AppLogger.e( "Failed to perform ShellService binding with Shizuku. Ensure it is running, else look at error related to failed binding.", e)
-                        notificationHelper.showErrorNotification(getString(R.string.recording_shizuku_not_started) + "\nLocalized: " + e.localizedMessage)
+                        notificationHelper.showErrorNotification(getString(R.string.archive_recording_failed))
                         stopRecordingSessionAndService()
                     } finally {
                         _serviceState.update { currentState ->
@@ -268,8 +268,7 @@ class RecordingForegroundService : Service() {
             if (authKey.isNotBlank()) {
                 ShizukuConnectionManager.startServer(this, authKey)
             } else {
-                notificationHelper.showErrorNotification(getString(R.string.recording_shizuku_auth_key_missing))
-                notificationHelper.showToast(getString(R.string.recording_shizuku_auth_key_missing))
+                notificationHelper.showErrorNotification(getString(R.string.archive_recording_failed))
                 stopRecordingSessionAndService()
             }
         }
@@ -318,10 +317,12 @@ class RecordingForegroundService : Service() {
                 // Handle events reported by the remote recording engine
                 listener = object : RecordingSession.SessionListener {
                     override fun onSessionFailed(failure: RecordingFailure) {
-                        val userFriendlyMessage = getString(failure.descriptionResId)
-                        AppLogger.w("Recording session was notified of a failure with error: $failure. Showing user-friendly message: $userFriendlyMessage")
-                        notificationHelper.showErrorNotification(userFriendlyMessage)
-                        stopRecordingSessionAndService()
+                        serviceScope.launch {
+                            val userFriendlyMessage = getString(failure.descriptionResId)
+                            AppLogger.w("Recording session was notified of a failure with error: $failure. Showing user-friendly message: $userFriendlyMessage")
+                            notificationHelper.showErrorNotification(userFriendlyMessage)
+                            stopRecordingSessionAndService()
+                        }
                     }
                 }
             )
@@ -358,6 +359,7 @@ class RecordingForegroundService : Service() {
 
         AppLogger.i("Stopping active recording session, removing foreground notification and stopping service...")
         activeSession.release()
+        activeSession.currentRecordingUri?.let { RecordingStorage.recordingFinished(applicationContext, it) }
 
         // If the user has enabled post-recording file actions, show a notification with options.
         if (appPreferences.isPostRecordingFileActionsNotificationEnabled()) {
@@ -365,8 +367,7 @@ class RecordingForegroundService : Service() {
                 activeSession.initializationMetadata.let { metadata ->
 
                     // Ensure the file was written and exists
-                    val docFile = DocumentFile.fromSingleUri(applicationContext, filePathUri)
-                    if (docFile != null && docFile.exists() && docFile.length() > 0) {
+                    if (RecordingStorage.length(applicationContext, filePathUri) > 0) {
                         AppLogger.d("Showing post-recording notification for user actions.")
 
                         notificationHelper.showPostCallNotification(

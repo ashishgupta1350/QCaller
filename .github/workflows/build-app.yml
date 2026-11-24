@@ -102,27 +102,27 @@ jobs:
         run: |
           if [ "${{ inputs.release_type }}" = "Debug Asset" ]; then
             echo "BUILD_TYPE=debug" >> $GITHUB_OUTPUT
-            echo "FINAL_APK_NAME=ShizuCallRecorder-${{ steps.get-version.outputs.VERSION }}-debug.apk" >> $GITHUB_OUTPUT
+            echo "FINAL_APK_NAME=QCaller-debug.apk" >> $GITHUB_OUTPUT
           else
             echo "BUILD_TYPE=release" >> $GITHUB_OUTPUT
-            echo "FINAL_APK_NAME=ShizuCallRecorder-${{ steps.get-version.outputs.VERSION }}.apk" >> $GITHUB_OUTPUT
+            echo "FINAL_APK_NAME=QCaller.apk" >> $GITHUB_OUTPUT
           fi
       
       # Set up signing for release builds
       # Signing keystore is stored as a base64-encoded secret
       - name: Decode Keystore
+        if: ${{ steps.set-output.outputs.BUILD_TYPE == 'release' }}
+        env:
+          SIGNING_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
         run: |
-          # Decode the keystore from base64 secret
-          echo "${{ secrets.SIGNING_KEYSTORE }}" | base64 -d > app/release-keystore.jks
+          test -n "$SIGNING_KEYSTORE"
+          printf '%s' "$SIGNING_KEYSTORE" | base64 -d > app/release-keystore.jks
         
       # Build Debug APK (for Debug Asset type)
       - name: Build Debug APK
         if: ${{ steps.set-output.outputs.BUILD_TYPE == 'debug' }}
         env:
-          KEYSTORE_FILE: release-keystore.jks
-          KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          SKIP_SIGNING: true
         run: ./gradlew assembleDebug --stacktrace --no-daemon
 
       # Build Release APK (for Release/Pre-Release types)
@@ -144,10 +144,10 @@ jobs:
           echo ----moving files...
           if [ "${{ steps.set-output.outputs.BUILD_TYPE }}" = "debug" ]; then
             mv app/build/outputs/apk/debug/app-debug.apk \
-               app/build/outputs/apk/ShizuCallRecorder-${{ steps.get-version.outputs.VERSION }}-debug.apk
+               app/build/outputs/apk/QCaller-debug.apk
           else
             mv app/build/outputs/apk/release/app-release.apk \
-               app/build/outputs/apk/ShizuCallRecorder-${{ steps.get-version.outputs.VERSION }}.apk
+               app/build/outputs/apk/QCaller.apk
           fi
       
       # Clean up signing keystore (security best practice)
@@ -160,7 +160,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 #v7.0.2
         with:
           name: apk-${{ steps.set-output.outputs.BUILD_TYPE }}
-          path: app/build/outputs/apk/ShizuCallRecorder-*.apk # Pattern, all apk file that start with the app name
+          path: app/build/outputs/apk/${{ steps.set-output.outputs.FINAL_APK_NAME }}
           retention-days: 30
           if-no-files-found: error
 

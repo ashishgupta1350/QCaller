@@ -1,207 +1,237 @@
 /*
- * ShizuCallRecorder: FOSS Call recording powered through ADB/Shizuku!
- *  Copyright (C) 2026-present kitsumed (Med)
- *  This software is licensed under the GNU General Public License v3 or later, with additional terms as permitted under Section 7.
- *  The full license text is available in the LICENSE file at the root of this project.
- *  This software is distributed WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ * Based on ShizuCallRecorder, Copyright (C) 2026-present kitsumed (Med).
+ * Modified for Call Archive. Licensed under GPL v3 or later with Section 7 terms.
  */
 
 package com.kitsumed.shizucallrecorder
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.foundation.clickable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LifecycleEventEffect
-import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kitsumed.shizucallrecorder.data.AppPreferences
-import com.kitsumed.shizucallrecorder.onboarding.OnboardingStatus
-import com.kitsumed.shizucallrecorder.ui.screens.DisclaimerScreen
-import com.kitsumed.shizucallrecorder.ui.screens.PermissionsScreen
-import com.kitsumed.shizucallrecorder.ui.screens.SettingsScreen
-import com.kitsumed.shizucallrecorder.ui.screens.SponsorScreen
+import com.kitsumed.shizucallrecorder.phone.PhoneScreen
+import com.kitsumed.shizucallrecorder.phone.CardScanner
+import com.kitsumed.shizucallrecorder.phone.PhoneAction
+import com.kitsumed.shizucallrecorder.phone.RecordingsScreen
+import com.kitsumed.shizucallrecorder.phone.SmsScreen
+import com.kitsumed.shizucallrecorder.ui.screens.FirstSetupScreen
+import com.kitsumed.shizucallrecorder.ui.screens.ArchiveSettingsScreen
+import com.kitsumed.shizucallrecorder.ui.screens.ArchiveSettingsPage
 import com.kitsumed.shizucallrecorder.ui.theme.ShizuCallRecorderTheme
 import com.kitsumed.shizucallrecorder.ui.viewmodels.AppNavigationViewModel
 import com.kitsumed.shizucallrecorder.ui.viewmodels.SettingsViewModel
+import rikka.shizuku.Shizuku
 
-/**
- * Top-level router composable called from [MainActivity].
- *
- * Decides which of three destinations to display - the one-time disclaimer, the permissions
- * checklist, or the main settings, wraps every destination in the app theme compose.
- *
- * ## State flow
- * - [AppNavigationViewModel] is the "Brain" for routing: it owns [AppNavigationViewModel.onboardingStatus]
- *   and decides which screen is active.
- * - [SettingsViewModel] is the "Brain" for settings: it owns [SettingsViewModel.updateTrigger]
- *   and all user-preference persistence.
- * - Both expose `StateFlow`s observed via [collectAsState] - the "bridge" that watches a data
- *   stream and triggers a refresh (recompose) whenever a value changes.
- * - [LocalLifecycleOwner] is the object that tells this composable whether the current screen
- *   is visible, in the background, or being destroyed. We attach a [LifecycleEventObserver]
- *   via [DisposableEffect] to refresh state whenever the user returns to the app (e.g. after
- *   granting a permission in the system Settings app).
- */
+private enum class Destination(val label: Int, val title: Int, val icon: ImageVector) {
+    Phone(R.string.tab_phone, R.string.tab_phone, Icons.Outlined.Call),
+    Sms(R.string.nav_messages, R.string.nav_messages, Icons.Outlined.Forum),
+    Recordings(R.string.tab_recordings, R.string.tab_recordings, Icons.Outlined.GraphicEq)
+}
+
 @Composable
-fun AppNavigationScreen() {
-    val activityContext = LocalContext.current
-
-    // AppNavigationViewModel - the "Brain" for routing: owns onboarding state.
-    val appNavViewModel: AppNavigationViewModel = viewModel()
-
-    // SettingsViewModel - the "Brain" for settings: owns theme + preference state.
-    val settingsViewModel: SettingsViewModel = viewModel()
-
-    /**
-     * [collectAsState] bridges the [AppNavigationViewModel.onboardingStatus] `StateFlow` to Compose.
-     * Every time the flow emits a new [OnboardingStatus.Status] value, Compose triggers a
-     * refresh (recompose) so [resolveScreen] picks the correct destination.
-     */
-    val onboardingStatus by appNavViewModel.onboardingStatus.collectAsState()
-
-    /**
-     * [collectAsState] bridges the [SettingsViewModel.updateTrigger] `StateFlow` to Compose.
-     * Reading allow us to trigger a refresh (recompose) whenever the user changes a setting that requires a
-     * major UI update (e.g. theme change) that can only be updated here in the AppNavigationScreen.
-     */
-    val settingsViewModelUpdateTrigger by settingsViewModel.updateTrigger.collectAsState() // reading .value here is required so it trigger a recomposition as soon as it changes.
-
-    // AppPreferences is used to read preferences directly.
-    val preferences = settingsViewModel.preferences
-
-    // Listen for refresh in the SettingsViewModel, as certain settings changes may change some checks in the onboarding status.
-    LaunchedEffect(settingsViewModelUpdateTrigger) {
-        val newStatus = OnboardingStatus.getStatus(activityContext, preferences)
-        if (newStatus != onboardingStatus) {
-            appNavViewModel.refresh()
-        }
+internal fun AppNavigationScreen(route: AppRoute? = null, onRouteHandled: () -> Unit = {}) {
+    val settings: SettingsViewModel = viewModel()
+    val recorder: AppNavigationViewModel = viewModel()
+    val status by recorder.onboardingStatus.collectAsStateWithLifecycle()
+    val updateTrigger by settings.updateTrigger.collectAsStateWithLifecycle()
+    val preferences = settings.preferences
+    val theme = remember(updateTrigger) {
+        preferences.getThemeMode() to preferences.isDynamicColorEnabled()
     }
-
-    // resolveScreen reads the flow-backed onboardingStatus - no direct preference reads here,
-    // which is what caused the stale-state bug that existed before this architecture.
-    val screenState = resolveScreen(onboardingStatus)
-
-    // Trigger when the app resume activity, we want to refresh the navigation screens since
-    // the user may have changed something in the system settings (e.g. granted a permission) that affects the onboarding status.
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        appNavViewModel.refresh()
-    }
-
-    // Derive the active theme from AppPreferences so a theme change triggers a refresh (recompose)
-    // and is applied immediately.
-    val darkTheme = when ( preferences.getThemeMode()) {
+    val dark = when (theme.first) {
         AppPreferences.ThemeMode.LIGHT -> false
-        AppPreferences.ThemeMode.DARK   -> true
+        AppPreferences.ThemeMode.DARK -> true
         AppPreferences.ThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
-    val dynamicColor = preferences.isDynamicColorEnabled()
+    LaunchedEffect(updateTrigger) { recorder.refresh() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { recorder.refresh() }
+    DisposableEffect(recorder) {
+        val received = Shizuku.OnBinderReceivedListener { recorder.refresh() }
+        val died = Shizuku.OnBinderDeadListener { recorder.refresh() }
+        Shizuku.addBinderReceivedListenerSticky(received)
+        Shizuku.addBinderDeadListener(died)
+        onDispose {
+            Shizuku.removeBinderReceivedListener(received)
+            Shizuku.removeBinderDeadListener(died)
+        }
+    }
+    var tab by rememberSaveable { mutableStateOf(Destination.Phone) }
+    var setupFinished by rememberSaveable { mutableStateOf(preferences.isFirstSetupFinished()) }
+    var settingsPage by rememberSaveable { mutableStateOf<ArchiveSettingsPage?>(null) }
+    var repeatSetup by rememberSaveable { mutableStateOf(false) }
+    var phoneAction by rememberSaveable { mutableStateOf<PhoneAction?>(null) }
+    var scanCard by rememberSaveable { mutableStateOf(false) }
+    var showPhoneMenu by remember { mutableStateOf(false) }
+    val pageState = rememberSaveableStateHolder()
+    var dialNumber by rememberSaveable { mutableStateOf<String?>(null) }
+    var transcriptId by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(route, setupFinished) {
+        if (!setupFinished || route == null) return@LaunchedEffect
+        when (route) {
+            is AppRoute.Dial -> {
+                tab = Destination.Phone
+                phoneAction = null
+                dialNumber = route.number
+            }
+            is AppRoute.Transcript -> {
+                tab = Destination.Recordings
+                transcriptId = route.id
+            }
+            AppRoute.Updates -> Unit
+        }
+        settingsPage = if (route == AppRoute.Updates) ArchiveSettingsPage.About else null
+        repeatSetup = false
+        onRouteHandled()
+    }
 
-    // -------- Show the right screen
-    ShizuCallRecorderTheme(darkTheme = darkTheme, dynamicColor = dynamicColor) {
-        AnimatedContent(
-            targetState = screenState,
-            transitionSpec = {
-                val movingForward = targetState.ordinal > initialState.ordinal
-                // Slide in from the right when moving forward (1), slide out to the left when moving forward (-1).
-                val slideDirection = if (movingForward) 1 else -1
-
-                val enterSpec = slideInHorizontally(tween(350)) { width -> width * slideDirection } + fadeIn(tween(350))
-                val exitSpec = slideOutHorizontally(tween(300)) { width -> -width * slideDirection } + fadeOut(tween(300))
-
-                enterSpec togetherWith exitSpec
+    ShizuCallRecorderTheme(darkTheme = dark, dynamicColor = theme.second) {
+        if (!setupFinished || repeatSetup) {
+            FirstSetupScreen(preferences, status, recorder::refresh) {
+                setupFinished = true
+                repeatSetup = false
+                settingsPage = null
+                recorder.refresh()
+            }
+            return@ShizuCallRecorderTheme
+        }
+        fun backFromSettings() {
+            settingsPage = if (settingsPage == ArchiveSettingsPage.Overview) null else ArchiveSettingsPage.Overview
+        }
+        val currentSettings = settingsPage
+        val showSettings = currentSettings != null
+        BackHandler(showSettings) { backFromSettings() }
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            topBar = {
+                Row(
+                    Modifier.fillMaxWidth().statusBarsPadding().padding(start = 22.dp, end = 14.dp, top = 6.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (showSettings) IconButton(onClick = ::backFromSettings) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.archive_back))
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(currentSettings?.title ?: tab.title),
+                            style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (!showSettings && tab == Destination.Phone && preferences.getPhoneRecordingFolderUri() == null) {
+                            Text(
+                                stringResource(R.string.phone_recorder_unlinked_label),
+                                Modifier.clickable { tab = Destination.Recordings }.padding(top = 2.dp),
+                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                    if (!showSettings) {
+                        if (tab == Destination.Phone) Box {
+                            IconButton(onClick = { showPhoneMenu = true }) {
+                                Icon(Icons.Outlined.MoreVert, stringResource(R.string.phone_menu))
+                            }
+                            DropdownMenu(expanded = showPhoneMenu, onDismissRequest = { showPhoneMenu = false }) {
+                                listOf(
+                                    R.string.phone_edit_recents to { phoneAction = PhoneAction.ReviewRecents },
+                                    R.string.phone_scan_card to { scanCard = true },
+                                    R.string.phone_manage_contacts to { phoneAction = PhoneAction.ManageContacts }
+                                ).forEach { (label, action) ->
+                                    DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = {
+                                        showPhoneMenu = false
+                                        action()
+                                    })
+                                }
+                            }
+                        }
+                        IconButton(onClick = { settingsPage = ArchiveSettingsPage.Overview }) {
+                            Icon(Icons.Outlined.Settings, stringResource(R.string.phone_open_setup))
+                        }
+                    }
+                }
             },
-            label = "AppScreenNavigationTransition"
-        ) { targetScreenState ->
-            when (targetScreenState) {
-                AppScreen.Disclaimer -> DisclaimerScreen(
-                    onContinue = {
-                        preferences.setDisclaimerAccepted(true)
-                        appNavViewModel.refresh()
-                    }
-                )
-
-                AppScreen.Permissions -> PermissionsScreen(
-                    status              = onboardingStatus,
-                    onPermissionGranted = { appNavViewModel.refresh() }
-                )
-
-                AppScreen.Settings -> {
-                    val lastReminderTime = preferences.getLastForcedReminderSupportProjectTimeInApp()
-                    val currentTime = System.currentTimeMillis()
-
-                    var showSponsorScreen by remember {
-                        // Check if it's been more than a year since the last reminder. 31536000000 ms = 1 year.
-                        mutableStateOf(currentTime - lastReminderTime > 31536000000L)
-                    }
-
-                    if (showSponsorScreen) {
-                        SponsorScreen(onDismiss = {
-                            preferences.setLastForcedReminderSupportProjectTimeInApp(currentTime)
-                            // We also update the notification time since it work by opening the app and then having this logic
-                            // show the sponsor screen. Showing it again after they have already seen it would be annoying.
-                            preferences.setLastForcedReminderSupportProjectTimeNotification(currentTime)
-                            showSponsorScreen = false // Trigger recompose
-                        })
-                    } else {
-                        SettingsScreen(
-                            viewModel = settingsViewModel
+            bottomBar = {
+                if (!showSettings) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                    Destination.entries.forEach { item ->
+                        NavigationBarItem(
+                            selected = tab == item,
+                            onClick = { tab = item },
+                            icon = { Icon(item.icon, null, Modifier.size(23.dp)) },
+                            colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primaryContainer),
+                            label = {
+                                Text(stringResource(item.label), style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1)
+                            }
                         )
                     }
                 }
             }
+        ) { insets ->
+            Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
+                if (currentSettings != null) ArchiveSettingsScreen(preferences, status.isComplete(), currentSettings,
+                    onNavigate = { settingsPage = it },
+                    onSetup = { repeatSetup = true }, onChange = { settings.refresh() })
+                else pageState.SaveableStateProvider(tab.name) {
+                    when (tab) {
+                        Destination.Phone -> PhoneScreen(
+                            action = phoneAction,
+                            onActionHandled = { phoneAction = null },
+                            dialNumber = dialNumber,
+                            onDialNumberHandled = { dialNumber = null },
+                            onSpeedDialSettings = { settingsPage = ArchiveSettingsPage.SpeedDial }
+                        )
+                        Destination.Sms -> SmsScreen()
+                        Destination.Recordings -> RecordingsScreen(transcriptId, { transcriptId = null }) {
+                            settingsPage = ArchiveSettingsPage.Gemini
+                        }
+                    }
+                }
+            }
         }
-    }
-}
-
-// -------- Private helpers
-
-/** The three top-level screens. [AppNavigationScreen] shows one of these at a time. */
-private enum class AppScreen {
-    /** The user has not yet accepted the legal disclaimer. */
-    Disclaimer,
-
-    /** One or more required permissions are still missing. */
-    Permissions,
-
-    /** Everything is set up. Show the settings. */
-    Settings
-}
-
-/**
- * Maps an [OnboardingStatus.Status] snapshot to the [AppScreen] that should be visible.
- *
- * The logic is intentionally linear:
- *  1. Disclaimer first — the user must accept before anything else is shown.
- *  2. Permissions next — every required permission must be granted.
- *  3. Settings last — shown only when the setup is fully complete.
- *
- * Relying on [OnboardingStatus.Status] (part of the `StateFlow`) instead of reading preferences
- * directly ensures that each acceptance/grant emits a new value through the flow, which
- * triggers a refresh (recompose) in [AppNavigationScreen] and advances the user automatically.
- *
- * @param status The latest snapshot emitted by [AppNavigationViewModel.onboardingStatus].
- * @return The [AppScreen] that matches the user's current setup progress.
- */
-private fun resolveScreen(status: OnboardingStatus.Status): AppScreen {
-    return when {
-        !status.disclaimerAccepted -> AppScreen.Disclaimer
-        !status.isComplete()       -> AppScreen.Permissions
-        else                       -> AppScreen.Settings
+        if (scanCard) CardScanner(onClose = { scanCard = false })
     }
 }

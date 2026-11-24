@@ -72,7 +72,15 @@ object SafHelper {
         val newFile = currentDir.createFile(mimeType, fileName) ?: return null
 
         // Open the file in read-write mode so MediaMuxer can seek back to write headers.
-        val fileDescriptor = context.contentResolver.openFileDescriptor(newFile.uri, "rw") ?: return null
+        val fileDescriptor = try {
+            context.contentResolver.openFileDescriptor(newFile.uri, "rw")
+        } catch (error: Exception) {
+            runCatching { newFile.delete() }
+            throw error
+        } ?: run {
+            runCatching { newFile.delete() }
+            return null
+        }
         val displayName = "${rootDir.name}/${filePath.trimStart('/')}"
         return SafResult(newFile.uri, fileDescriptor, displayName)
     }

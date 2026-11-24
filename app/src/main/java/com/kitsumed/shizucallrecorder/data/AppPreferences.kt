@@ -43,13 +43,13 @@ class AppPreferences(context: Context) {
         
         // --- Storage & General ---
         val RECORDING_FOLDER_URI: String? = null
-        const val VIBRATION_ENABLED = true
+        const val VIBRATION_ENABLED = false
         val CALL_DETECTION_MODE = CallDetectionMode.getDefaultModeForDevice().key
         const val RECORD_THIRD_PARTY_CALLS = false
 
         const val POST_RECORDING_FILE_ACTIONS_NOTIFICATION_ENABLED = false
-        const val AUTO_RECORD_INCOMING = false
-        const val AUTO_RECORD_OUTGOING = false
+        const val AUTO_RECORD_INCOMING = true
+        const val AUTO_RECORD_OUTGOING = true
 
         
         // --- Filters & Contacts ---
@@ -78,7 +78,7 @@ class AppPreferences(context: Context) {
 
         // --- UI & Appearance ---
         val THEME_MODE = ThemeMode.SYSTEM
-        const val DYNAMIC_COLOR = true
+        const val DYNAMIC_COLOR = false
         const val SHOW_TOASTS = true
         const val SHOW_RECORDING_OVERLAY = false
         const val OVERLAY_Y_POSITION = -1
@@ -96,11 +96,15 @@ class AppPreferences(context: Context) {
     enum class Key(val id: String) {
         // --- Onboarding & Legal ---
         DISCLAIMER_ACCEPTED("disclaimer_accepted"),
+        FIRST_SETUP_FINISHED("first_setup_finished"),
 
         LAST_FORCED_REMINDER_SUPPORT_PROJECT_TIME_INAPP("last_forced_reminder_support_project_time_inapp"),
         LAST_FORCED_REMINDER_SUPPORT_PROJECT_TIME_NOTIFICATION("last_forced_reminder_support_project_time_notification"),
         // --- Others ---
         RECORDING_FOLDER_URI("recording_folder_uri"),
+        PHONE_RECORDINGS_URI("phone_recordings_uri"),
+        PHONE_RECORDINGS_LINKED_AT("phone_recordings_linked_at"),
+        SUMMARIZE_IN_SPOKEN_LANGUAGE("summarize_in_spoken_language"),
         VIBRATION_ENABLED("vibration_enabled"),
         POST_RECORDING_FILE_ACTIONS_NOTIFICATION_ENABLED ("post_recording_file_actions_notification_enabled"),
         AUTO_RECORD_INCOMING("auto_record_incoming"),
@@ -189,6 +193,10 @@ class AppPreferences(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    fun isFirstSetupFinished() = getBoolean(Key.FIRST_SETUP_FINISHED, false)
+
+    fun finishFirstSetup() = setBoolean(Key.FIRST_SETUP_FINISHED, true)
+
     // -------- Helpers to simplify reading/writing
 
     private fun getBoolean(key: Key, default: Boolean = false) = prefs.getBoolean(key.id, default)
@@ -237,6 +245,21 @@ class AppPreferences(context: Context) {
     
     /** Sets the user-selected folder URI for storing recordings. */
     fun setRecordingFolderUri(uri: Uri?) = setString(Key.RECORDING_FOLDER_URI, uri?.toString())
+
+    fun getPhoneRecordingFolderUri(): Uri? = getString(Key.PHONE_RECORDINGS_URI)?.toUri()
+    fun getPhoneRecordingsLinkedAt(): Long = getLong(Key.PHONE_RECORDINGS_LINKED_AT)
+
+    fun setPhoneRecordingFolderUri(uri: Uri?) {
+        if (getPhoneRecordingFolderUri() == uri) return
+        prefs.edit {
+            putString(Key.PHONE_RECORDINGS_URI.id, uri?.toString())
+            putLong(Key.PHONE_RECORDINGS_LINKED_AT.id, System.currentTimeMillis())
+        }
+    }
+
+    fun summarizeInSpokenLanguage(): Boolean = getBoolean(Key.SUMMARIZE_IN_SPOKEN_LANGUAGE, false)
+
+    fun setSummarizeInSpokenLanguage(enabled: Boolean) = setBoolean(Key.SUMMARIZE_IN_SPOKEN_LANGUAGE, enabled)
 
     /** Checks if vibration is enabled for notifications/actions. */
     fun isVibrationEnabled() = getBoolean(Key.VIBRATION_ENABLED, DefaultsValue.VIBRATION_ENABLED)

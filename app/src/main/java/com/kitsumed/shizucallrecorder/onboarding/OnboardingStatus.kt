@@ -8,13 +8,14 @@
 
 package com.kitsumed.shizucallrecorder.onboarding
 
+import android.Manifest
 import android.content.Context
 import com.kitsumed.shizucallrecorder.data.AppPreferences
 import com.kitsumed.shizucallrecorder.integrations.shizuku.ShizukuConnectionManager
 import com.kitsumed.shizucallrecorder.services.callDetection.CallDetectionMode
 import com.kitsumed.shizucallrecorder.system.permissions.AppPermission
 import com.kitsumed.shizucallrecorder.system.permissions.PermissionChecks
-import com.kitsumed.shizucallrecorder.system.storage.SafHelper
+import com.kitsumed.shizucallrecorder.system.storage.RecordingStorage
 import com.kitsumed.shizucallrecorder.ui.viewmodels.AppNavigationViewModel
 
 /**
@@ -46,21 +47,15 @@ object OnboardingStatus {
         val shizukuRunning: Boolean,
         val shizukuPermissionGranted: Boolean,
         val callDetectionMode: CallDetectionMode,
-        val callDetectionModeGrantedPermissions: Set<AppPermission>
+        val callDetectionModeGrantedPermissions: Set<AppPermission>,
+        val audioCaptureAvailable: Boolean = true
     ) {
         /**
          * Returns true only when every prerequisite is satisfied, including the disclaimer.
          */
         fun isComplete(): Boolean {
-            // Global App Permissions
-            val globalsMet = disclaimerAccepted && notificationsGranted &&
-                    contactsGranted && batteryExempted &&
-                    storageSelected && shizukuRunning && shizukuPermissionGranted
-
-            // Check if all required permissions for the current call detection mode are granted.
-            val modeMet = callDetectionModeGrantedPermissions.containsAll(callDetectionMode.requiredPermissions)
-
-            return globalsMet && modeMet
+            return disclaimerAccepted && storageSelected && shizukuRunning && shizukuPermissionGranted && audioCaptureAvailable &&
+                callDetectionModeGrantedPermissions.containsAll(callDetectionMode.requiredPermissions)
         }
     }
 
@@ -72,8 +67,9 @@ object OnboardingStatus {
      * @return A fully populated [Status] reflecting the current device state.
      */
     fun getStatus(context: Context, preferences: AppPreferences): Status {
-        val storageUri = preferences.getRecordingFolderUri()
         val currentCallDetectionMode = preferences.getCallDetectionMode()
+        val shizukuAvailable = ShizukuConnectionManager.isAvailable()
+        val shizukuAllowed = ShizukuConnectionManager.hasPermission(context)
 
         // Make a list of all permissions required by the current call detection mode that have been granted.
         val currentModeDynamicallyGrantedList = currentCallDetectionMode.requiredPermissions.filterTo(mutableSetOf()) {
@@ -85,14 +81,16 @@ object OnboardingStatus {
             notificationsGranted     = PermissionChecks.hasNotificationPermission(context),
             contactsGranted          = PermissionChecks.hasContactsPermission(context),
             batteryExempted          = PermissionChecks.hasBatteryExemption(context),
-            storageSelected          = SafHelper.isFolderValid(context, storageUri),
+            storageSelected          = RecordingStorage.prepare(context),
             // Special check here, if the auto-manage option was enabled, users already passed this check, and we can assume app will be able to start/stop Shizuku as needed.
-            shizukuRunning           = ShizukuConnectionManager.isAvailable() || preferences.isShizukuAutoManageEnabled(),
+            shizukuRunning           = shizukuAvailable || preferences.isShizukuAutoManageEnabled(),
             // We provide the context to use the Android Permission system as a fallback. Since if isShizukuAutoManageEnabled is enabled, we can assume the
             // shizuku server may not be running at the moment.
-            shizukuPermissionGranted = ShizukuConnectionManager.hasPermission(context),
+            shizukuPermissionGranted = shizukuAllowed,
             callDetectionMode = currentCallDetectionMode,
-            callDetectionModeGrantedPermissions = currentModeDynamicallyGrantedList
+            callDetectionModeGrantedPermissions = currentModeDynamicallyGrantedList,
+            audioCaptureAvailable = !shizukuAvailable || !shizukuAllowed ||
+                ShizukuConnectionManager.checkServerPermission(Manifest.permission.CAPTURE_AUDIO_OUTPUT)
         )
     }
 }

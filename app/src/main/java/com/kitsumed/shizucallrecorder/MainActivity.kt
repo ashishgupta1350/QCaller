@@ -8,24 +8,63 @@
 
 package com.kitsumed.shizucallrecorder
 
+import android.content.Intent
+import com.kitsumed.shizucallrecorder.updates.ACTION_OPEN_UPDATES
+import com.kitsumed.shizucallrecorder.updates.AppUpdates
 import android.os.Bundle
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.kitsumed.shizucallrecorder.transcription.ACTION_OPEN_TRANSCRIPT
+import com.kitsumed.shizucallrecorder.transcription.EXTRA_TRANSCRIPT_ID
+import com.kitsumed.shizucallrecorder.transcription.TranscriptStore
 
-/**
- * MainActivity is the single Android Activity entry point for ShizuCallRecorder.
- * This is called when Android want to show the application UI to the user.
- *
- * Its **only** responsibility is to attach the Compose content tree to the window.
- *
- */
+internal sealed interface AppRoute {
+    data class Dial(val number: String) : AppRoute
+    data class Transcript(val id: String) : AppRoute
+    data object Updates : AppRoute
+}
+
 class MainActivity : AppCompatActivity() {
+    private var route by mutableStateOf<AppRoute?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState?.getBoolean("route_handled") != true) readRoute(intent)
         enableEdgeToEdge()
-        setContent {
-            AppNavigationScreen()
+        setContent { AppNavigationScreen(route, onRouteHandled = { route = null }) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        AppUpdates.schedule(this)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        readRoute(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("route_handled", route == null)
+        super.onSaveInstanceState(outState)
+    }
+
+    private fun readRoute(intent: Intent) {
+        route = when (intent.action) {
+            Intent.ACTION_DIAL, Intent.ACTION_VIEW -> {
+                val number = intent.data?.takeIf { it.scheme == "tel" }?.schemeSpecificPart
+                if (number != null || (intent.action == Intent.ACTION_DIAL && intent.data == null))
+                    AppRoute.Dial(number.orEmpty()) else null
+            }
+            ACTION_OPEN_UPDATES -> AppRoute.Updates
+            ACTION_OPEN_TRANSCRIPT -> intent.getStringExtra(EXTRA_TRANSCRIPT_ID)
+                ?.takeIf(TranscriptStore::isId)?.let(AppRoute::Transcript)
+            else -> null
         }
     }
 }

@@ -123,6 +123,7 @@ fun DisclaimerScreen(onContinue: () -> Unit, modifier: Modifier = Modifier) {
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onBackground
             )
+            Text(stringResource(R.string.archive_fork), style = MaterialTheme.typography.bodyMedium)
 
             // Introduction paragraph with a hyperlinked "Wiki" keyword
             val links = mapOf(

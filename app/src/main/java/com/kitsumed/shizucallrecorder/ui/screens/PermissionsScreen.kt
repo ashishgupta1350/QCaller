@@ -63,7 +63,6 @@ import com.kitsumed.shizucallrecorder.ui.viewmodels.PermissionsViewModel
 import com.kitsumed.shizucallrecorder.utils.AppLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlin.system.exitProcess
 
 /**
  * Stateful wrapper that connects [PermissionsViewModel] to [PermissionsContent].
@@ -90,6 +89,7 @@ fun PermissionsScreen(
 
     // Quick debug dialog for when issues arise on the permission setup.
     var showDebugDialog by remember() { mutableStateOf(false) }
+    var dismissedRecordingLimitation by remember { mutableStateOf(false) }
     val activityScope = rememberCoroutineScope()
 
     val isProcessingGrantingRequest by viewModel.isProcessingGrantingRequest.collectAsStateWithLifecycle()
@@ -132,7 +132,7 @@ fun PermissionsScreen(
                 !ShizukuConnectionManager.checkServerPermission(it)
             }
 
-            if (missingPermissions.isNotEmpty()) {
+            if (missingPermissions.isNotEmpty() && !dismissedRecordingLimitation) {
                 val cleanPermissionsString = missingPermissions
                     .joinToString("\n") { it.substringAfterLast(".") }
 
@@ -140,13 +140,13 @@ fun PermissionsScreen(
 
                 AlertDialog(
                     modifier = Modifier.semantics(mergeDescendants = true) {},
-                    onDismissRequest = { exitProcess(0) },
+                    onDismissRequest = { dismissedRecordingLimitation = true },
                     title = {
                         Text(text = stringResource(R.string.general_system_limitation))
                     },
                     text = {Text(text = dialogMessage)},
                     confirmButton = {
-                        TextButton(onClick = { exitProcess(0) }) {
+                        TextButton(onClick = { dismissedRecordingLimitation = true }) {
                             Text(text = stringResource(R.string.general_close))
                         }
                     },
