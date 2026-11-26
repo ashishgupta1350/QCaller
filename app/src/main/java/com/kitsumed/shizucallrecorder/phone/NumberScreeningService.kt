@@ -71,9 +71,11 @@ class NumberScreeningService : CallScreeningService() {
                 .setSkipCallLog(false)
                 .setSkipNotification(false)
                 .build()
+            val identity = CallerIdentity(contact?.name, number, risk, spam?.description)
+            val defaultPhone = isDefaultPhoneApp()
+            if (defaultPhone && options.callerIdEnabled && !blocked) CallerIdBanner.rememberCaller(identity)
             respondToCall(callDetails, response)
-            val overlayShown = options.callerIdEnabled && !isDefaultPhoneApp() &&
-                CallerIdBanner.show(this, CallerIdentity(contact?.name, number, risk, spam?.description))
+            val overlayShown = options.callerIdEnabled && !defaultPhone && CallerIdBanner.show(this, identity)
             if (!blocked && !silence && options.edgeLightingEnabled) {
                 IncomingEdgeLighting.show(this, options.edgeColor, if (overlayShown) 0.20f else 0.72f)
             }

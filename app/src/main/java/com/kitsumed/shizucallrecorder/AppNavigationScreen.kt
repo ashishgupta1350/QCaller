@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.MoreVert
@@ -58,9 +59,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kitsumed.shizucallrecorder.data.AppPreferences
 import com.kitsumed.shizucallrecorder.phone.PhoneScreen
 import com.kitsumed.shizucallrecorder.phone.CardScanner
+import com.kitsumed.shizucallrecorder.phone.CallNavigationStatus
 import com.kitsumed.shizucallrecorder.phone.PhoneAction
-import com.kitsumed.shizucallrecorder.phone.RecordingsScreen
-import com.kitsumed.shizucallrecorder.phone.SmsScreen
+import com.kitsumed.shizucallrecorder.phone.MessagesHome
+import com.kitsumed.shizucallrecorder.phone.StatisticsScreen
 import com.kitsumed.shizucallrecorder.ui.screens.FirstSetupScreen
 import com.kitsumed.shizucallrecorder.ui.screens.ArchiveSettingsScreen
 import com.kitsumed.shizucallrecorder.ui.screens.ArchiveSettingsPage
@@ -72,7 +74,8 @@ import rikka.shizuku.Shizuku
 private enum class Destination(val label: Int, val title: Int, val icon: ImageVector) {
     Phone(R.string.tab_phone, R.string.tab_phone, Icons.Outlined.Call),
     Sms(R.string.nav_messages, R.string.nav_messages, Icons.Outlined.Forum),
-    Recordings(R.string.tab_recordings, R.string.tab_recordings, Icons.Outlined.GraphicEq)
+    Recordings(R.string.tab_recordings, R.string.tab_recordings, Icons.Outlined.GraphicEq),
+    Statistics(R.string.statistics_title, R.string.statistics_title, Icons.Outlined.BarChart)
 }
 
 @Composable
@@ -105,6 +108,7 @@ internal fun AppNavigationScreen(route: AppRoute? = null, onRouteHandled: () -> 
     var tab by rememberSaveable { mutableStateOf(Destination.Phone) }
     var setupFinished by rememberSaveable { mutableStateOf(preferences.isFirstSetupFinished()) }
     var settingsPage by rememberSaveable { mutableStateOf<ArchiveSettingsPage?>(null) }
+    var returnToRecordings by rememberSaveable { mutableStateOf(false) }
     var repeatSetup by rememberSaveable { mutableStateOf(false) }
     var phoneAction by rememberSaveable { mutableStateOf<PhoneAction?>(null) }
     var scanCard by rememberSaveable { mutableStateOf(false) }
@@ -112,6 +116,13 @@ internal fun AppNavigationScreen(route: AppRoute? = null, onRouteHandled: () -> 
     val pageState = rememberSaveableStateHolder()
     var dialNumber by rememberSaveable { mutableStateOf<String?>(null) }
     var transcriptId by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        // A task saved by an earlier APK can still restore the old bottom-tab destination.
+        if (tab == Destination.Recordings) {
+            tab = Destination.Phone
+            settingsPage = ArchiveSettingsPage.Recordings
+        }
+    }
     LaunchedEffect(route, setupFinished) {
         if (!setupFinished || route == null) return@LaunchedEffect
         when (route) {
@@ -121,12 +132,16 @@ internal fun AppNavigationScreen(route: AppRoute? = null, onRouteHandled: () -> 
                 dialNumber = route.number
             }
             is AppRoute.Transcript -> {
-                tab = Destination.Recordings
                 transcriptId = route.id
             }
             AppRoute.Updates -> Unit
         }
-        settingsPage = if (route == AppRoute.Updates) ArchiveSettingsPage.About else null
+        settingsPage = when (route) {
+            is AppRoute.Transcript -> ArchiveSettingsPage.Recordings
+            AppRoute.Updates -> ArchiveSettingsPage.About
+            is AppRoute.Dial -> null
+        }
+        returnToRecordings = false
         repeatSetup = false
         onRouteHandled()
     }
@@ -142,7 +157,13 @@ internal fun AppNavigationScreen(route: AppRoute? = null, onRouteHandled: () -> 
             return@ShizuCallRecorderTheme
         }
         fun backFromSettings() {
-            settingsPage = if (settingsPage == ArchiveSettingsPage.Overview) null else ArchiveSettingsPage.Overview
+            if (settingsPage == ArchiveSettingsPage.Recordings) transcriptId = null
+            settingsPage = when {
+                settingsPage == ArchiveSettingsPage.Overview -> null
+                settingsPage == ArchiveSettingsPage.Gemini && returnToRecordings -> ArchiveSettingsPage.Recordings
+                else -> ArchiveSettingsPage.Overview
+            }
+            returnToRecordings = false
         }
         val currentSettings = settingsPage
         val showSettings = currentSettings != null
@@ -150,53 +171,56 @@ internal fun AppNavigationScreen(route: AppRoute? = null, onRouteHandled: () -> 
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
-                Row(
-                    Modifier.fillMaxWidth().statusBarsPadding().padding(start = 22.dp, end = 14.dp, top = 6.dp, bottom = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (showSettings) IconButton(onClick = ::backFromSettings) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.archive_back))
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(stringResource(currentSettings?.title ?: tab.title),
-                            style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (!showSettings && tab == Destination.Phone && preferences.getPhoneRecordingFolderUri() == null) {
-                            Text(
-                                stringResource(R.string.phone_recorder_unlinked_label),
-                                Modifier.clickable { tab = Destination.Recordings }.padding(top = 2.dp),
-                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error
-                            )
+                Column(Modifier.fillMaxWidth().statusBarsPadding()) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 22.dp, end = 14.dp, top = 6.dp, bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (showSettings) IconButton(onClick = ::backFromSettings) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.archive_back))
                         }
-                    }
-                    if (!showSettings) {
-                        if (tab == Destination.Phone) Box {
-                            IconButton(onClick = { showPhoneMenu = true }) {
-                                Icon(Icons.Outlined.MoreVert, stringResource(R.string.phone_menu))
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(currentSettings?.title ?: tab.title),
+                                style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (!showSettings && tab == Destination.Phone && preferences.getPhoneRecordingFolderUri() == null) {
+                                Text(
+                                    stringResource(R.string.phone_recorder_unlinked_label),
+                                    Modifier.clickable { settingsPage = ArchiveSettingsPage.Recordings }.padding(top = 2.dp),
+                                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error
+                                )
                             }
-                            DropdownMenu(expanded = showPhoneMenu, onDismissRequest = { showPhoneMenu = false }) {
-                                listOf(
-                                    R.string.phone_edit_recents to { phoneAction = PhoneAction.ReviewRecents },
-                                    R.string.phone_scan_card to { scanCard = true },
-                                    R.string.phone_manage_contacts to { phoneAction = PhoneAction.ManageContacts }
-                                ).forEach { (label, action) ->
-                                    DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = {
-                                        showPhoneMenu = false
-                                        action()
-                                    })
+                        }
+                        if (!showSettings) {
+                            if (tab == Destination.Phone) Box {
+                                IconButton(onClick = { showPhoneMenu = true }) {
+                                    Icon(Icons.Outlined.MoreVert, stringResource(R.string.phone_menu))
+                                }
+                                DropdownMenu(expanded = showPhoneMenu, onDismissRequest = { showPhoneMenu = false }) {
+                                    listOf(
+                                        R.string.phone_edit_recents to { phoneAction = PhoneAction.ReviewRecents },
+                                        R.string.phone_scan_card to { scanCard = true },
+                                        R.string.phone_manage_contacts to { phoneAction = PhoneAction.ManageContacts }
+                                    ).forEach { (label, action) ->
+                                        DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = {
+                                            showPhoneMenu = false
+                                            action()
+                                        })
+                                    }
                                 }
                             }
-                        }
-                        IconButton(onClick = { settingsPage = ArchiveSettingsPage.Overview }) {
-                            Icon(Icons.Outlined.Settings, stringResource(R.string.phone_open_setup))
+                            IconButton(onClick = { settingsPage = ArchiveSettingsPage.Overview }) {
+                                Icon(Icons.Outlined.Settings, stringResource(R.string.phone_open_setup))
+                            }
                         }
                     }
+                    CallNavigationStatus(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp))
                 }
             },
             bottomBar = {
                 if (!showSettings) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                    Destination.entries.forEach { item ->
+                    listOf(Destination.Phone, Destination.Sms, Destination.Statistics).forEach { item ->
                         NavigationBarItem(
                             selected = tab == item,
                             onClick = { tab = item },
@@ -212,10 +236,14 @@ internal fun AppNavigationScreen(route: AppRoute? = null, onRouteHandled: () -> 
             }
         ) { insets ->
             Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
-                if (currentSettings != null) ArchiveSettingsScreen(preferences, status.isComplete(), currentSettings,
-                    onNavigate = { settingsPage = it },
-                    onSetup = { repeatSetup = true }, onChange = { settings.refresh() })
-                else pageState.SaveableStateProvider(tab.name) {
+                if (currentSettings != null) pageState.SaveableStateProvider("settings:${currentSettings.name}") {
+                    ArchiveSettingsScreen(preferences, status.isComplete(), currentSettings,
+                        transcriptId = transcriptId, onTranscriptOpened = { transcriptId = null },
+                        onNavigate = {
+                            returnToRecordings = currentSettings == ArchiveSettingsPage.Recordings && it == ArchiveSettingsPage.Gemini
+                            settingsPage = it
+                        }, onSetup = { repeatSetup = true }, onChange = { settings.refresh() })
+                } else pageState.SaveableStateProvider(tab.name) {
                     when (tab) {
                         Destination.Phone -> PhoneScreen(
                             action = phoneAction,
@@ -224,10 +252,9 @@ internal fun AppNavigationScreen(route: AppRoute? = null, onRouteHandled: () -> 
                             onDialNumberHandled = { dialNumber = null },
                             onSpeedDialSettings = { settingsPage = ArchiveSettingsPage.SpeedDial }
                         )
-                        Destination.Sms -> SmsScreen()
-                        Destination.Recordings -> RecordingsScreen(transcriptId, { transcriptId = null }) {
-                            settingsPage = ArchiveSettingsPage.Gemini
-                        }
+                        Destination.Sms -> MessagesHome()
+                        Destination.Recordings -> Unit // Migrated from saved task state in the effect above.
+                        Destination.Statistics -> StatisticsScreen()
                     }
                 }
             }

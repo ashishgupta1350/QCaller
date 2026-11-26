@@ -116,17 +116,12 @@ internal class CallTranscriber(private val context: Context) {
             null
         }
 
-    suspend fun summarize(text: String, language: SummaryLanguage, keys: List<String>): String {
-        if (keys.isEmpty()) throw TranscriptionException(TranscriptionError.SummaryKey)
-        return GeminiKeyRotation(keys).useKey { gemini.summarize(text, language, it) }
-    }
-
     private companion object {
         const val TRANSCRIBE_SECONDS = 6 * 60
         const val FLASH_SECONDS = 40 * 60
         const val FALLBACK_SECONDS = 12 * 60
         val FALLBACK_ERRORS = setOf(
-            TranscriptionError.Key, TranscriptionError.Quota, TranscriptionError.Network,
+            TranscriptionError.Key, TranscriptionError.Quota, TranscriptionError.Network, TranscriptionError.Timeout,
             TranscriptionError.Provider, TranscriptionError.AudioTooLarge, TranscriptionError.Incomplete
         )
     }
@@ -144,7 +139,9 @@ internal class GeminiKeyRotation(keys: List<String>) {
                 when (error.error) {
                     TranscriptionError.Key, TranscriptionError.Quota, TranscriptionError.Provider -> {
                         available.removeAt(0)
-                        failure = error
+                        if (error.error != TranscriptionError.Key || failure.error == TranscriptionError.Key) {
+                            failure = error
+                        }
                     }
                     else -> throw error
                 }

@@ -32,6 +32,7 @@ import com.kitsumed.shizucallrecorder.BuildConfig
 import com.kitsumed.shizucallrecorder.R
 import com.kitsumed.shizucallrecorder.data.AppPreferences
 import com.kitsumed.shizucallrecorder.drive.DriveBackupPanel
+import com.kitsumed.shizucallrecorder.phone.RecordingsScreen
 import com.kitsumed.shizucallrecorder.phone.SpamScreen
 import com.kitsumed.shizucallrecorder.system.PersistentFolderPickerContract
 import com.kitsumed.shizucallrecorder.system.openGithub
@@ -44,12 +45,15 @@ internal fun ArchiveSettingsScreen(
     preferences: AppPreferences,
     recordingReady: Boolean,
     page: ArchiveSettingsPage,
+    transcriptId: String?,
+    onTranscriptOpened: () -> Unit,
     onNavigate: (ArchiveSettingsPage) -> Unit,
     onSetup: () -> Unit,
     onChange: () -> Unit
 ) {
     when (page) {
         ArchiveSettingsPage.Overview -> SettingsOverview(onNavigate, onSetup)
+        ArchiveSettingsPage.Recordings -> RecordingsScreen(transcriptId, onTranscriptOpened) { onNavigate(ArchiveSettingsPage.Gemini) }
         ArchiveSettingsPage.Recording -> RecordingSettings(preferences, recordingReady, onChange)
         ArchiveSettingsPage.Drive -> DriveBackupPanel()
         ArchiveSettingsPage.Gemini -> GeminiKeySettings()
@@ -67,6 +71,7 @@ internal enum class ArchiveSettingsPage(@param:StringRes val title: Int) {
     Overview(R.string.general_settings),
     SpeedDial(R.string.settings_speed_dial),
     AnswerEnd(R.string.settings_answer_end),
+    Recordings(R.string.tab_recordings),
     Recording(R.string.setup_recorder_title),
     Drive(R.string.drive_title),
     Gemini(R.string.transcription_settings_title),

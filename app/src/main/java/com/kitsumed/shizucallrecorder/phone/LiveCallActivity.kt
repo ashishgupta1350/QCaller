@@ -52,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -90,7 +91,10 @@ class LiveCallActivity : AppCompatActivity() {
             LaunchedEffect(calls.isEmpty()) { if (calls.isEmpty()) finish() }
             ShizuCallRecorderTheme(darkTheme = dark, dynamicColor = preferences.isDynamicColorEnabled()) {
                 Surface(Modifier.fillMaxSize()) {
-                    if (call != null) CallContent(call, calls, audio)
+                    if (call != null) Column(Modifier.fillMaxSize().systemBarsPadding()) {
+                        if (call.ongoing) ActiveCallStatus(call, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                        CallContent(call, calls, audio, Modifier.weight(1f))
+                    }
                 }
             }
         }
@@ -108,7 +112,7 @@ class LiveCallActivity : AppCompatActivity() {
     }
 
     @Composable
-    private fun CallContent(call: PhoneCall, calls: List<PhoneCall>, audio: CallAudio) {
+    private fun CallContent(call: PhoneCall, calls: List<PhoneCall>, audio: CallAudio, modifier: Modifier) {
         var deviceLocked by remember { mutableStateOf(locked) }
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { deviceLocked = locked }
         LaunchedEffect(deviceLocked) {
@@ -121,19 +125,13 @@ class LiveCallActivity : AppCompatActivity() {
             value = null
             if (!deviceLocked) call.number?.let { value = withContext(Dispatchers.IO) { lookup(it, call) } }
         }
-        val duration by produceState(0L, call.connected) {
-            if (call.connected > 0) while (true) {
-                value = (System.currentTimeMillis() - call.connected).coerceAtLeast(0) / 1000
-                delay(1000)
-            }
-        }
         val scheme = MaterialTheme.colorScheme
         val title = call.name ?: call.number ?: stringResource(R.string.call_unknown)
         val spam = caller?.spam == true
         val tint = if (spam) scheme.errorContainer else scheme.primaryContainer
         val ink = if (spam) scheme.onErrorContainer else scheme.onPrimaryContainer
         Column(
-            Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(22.dp),
+            modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
@@ -144,13 +142,9 @@ class LiveCallActivity : AppCompatActivity() {
                     Surface(shape = CircleShape, color = ink.copy(alpha = 0.12f), contentColor = ink) {
                         Icon(Icons.Filled.Call, null, Modifier.padding(16.dp).size(26.dp))
                     }
-                    Text(when {
-                        spam -> stringResource(R.string.call_spam)
-                        call.ringing -> stringResource(R.string.call_incoming)
-                        call.state == Call.STATE_HOLDING -> stringResource(R.string.call_held)
-                        call.connected > 0 -> DateUtils.formatElapsedTime(duration)
-                        else -> stringResource(R.string.call_outgoing)
-                    }, style = MaterialTheme.typography.labelLarge)
+                    if (spam) Text(stringResource(R.string.call_spam), style = MaterialTheme.typography.labelLarge)
+                    else if (!call.ongoing) Text(stringResource(if (call.ringing) R.string.call_incoming else R.string.call_outgoing),
+                        style = MaterialTheme.typography.labelLarge)
                     Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold,
                         textAlign = TextAlign.Center)
                     if (call.number != null && call.number != title) {
@@ -161,11 +155,12 @@ class LiveCallActivity : AppCompatActivity() {
             when {
                 call.ringing -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Button(onClick = { PhoneCalls.action(call.id, CallAction.Decline) }, modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = scheme.error, contentColor = scheme.onError)) {
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(declineCallColor), contentColor = Color.White)) {
                         Icon(Icons.Filled.CallEnd, null)
                         Text(stringResource(R.string.call_decline), Modifier.padding(start = 7.dp))
                     }
-                    Button(onClick = { PhoneCalls.action(call.id, CallAction.Answer) }, modifier = Modifier.weight(1f)) {
+                    Button(onClick = { PhoneCalls.action(call.id, CallAction.Answer) }, modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(answerCallColor), contentColor = Color.White)) {
                         Icon(Icons.Filled.Call, null)
                         Text(stringResource(R.string.call_answer), Modifier.padding(start = 7.dp))
                     }

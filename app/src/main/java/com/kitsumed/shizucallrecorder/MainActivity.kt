@@ -18,6 +18,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.kitsumed.shizucallrecorder.phone.CallEndedNotice
 import com.kitsumed.shizucallrecorder.transcription.ACTION_OPEN_TRANSCRIPT
 import com.kitsumed.shizucallrecorder.transcription.EXTRA_TRANSCRIPT_ID
 import com.kitsumed.shizucallrecorder.transcription.TranscriptStore
@@ -41,6 +42,16 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         AppUpdates.schedule(this)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        CallEndedNotice.setMainVisible(this, true)
+    }
+
+    override fun onStop() {
+        CallEndedNotice.setMainVisible(this, false)
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -13,17 +13,21 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Event
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
@@ -50,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,14 +69,20 @@ import com.kitsumed.shizucallrecorder.system.storage.SavedRecording
 import com.kitsumed.shizucallrecorder.transcription.RecordingTranscriptDialog
 import com.kitsumed.shizucallrecorder.transcription.RecordingTranscriptsViewModel
 import com.kitsumed.shizucallrecorder.transcription.TranscriptStore
-import java.text.DateFormat
-import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private val suggestedPhoneFolder = DocumentsContract.buildDocumentUri(
     "com.android.externalstorage.documents", "primary:Music/Recordings/Call Recordings"
 )
+
+@Composable
+private fun RecordingDetail(icon: ImageVector, label: String, value: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Icon(icon, contentDescription = label, modifier = Modifier.size(14.dp))
+        Text(value, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
 
 @Composable
 internal fun RecordingsScreen(transcriptId: String?, onTranscriptOpened: () -> Unit, onGeminiSettings: () -> Unit) {
@@ -129,7 +140,6 @@ internal fun RecordingsScreen(transcriptId: String?, onTranscriptOpened: () -> U
     DisposableEffect(playback) { onDispose { playback.stop() } }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { playback.stop(); playing = null }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { recordings.refresh() }
-    val date = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
 
     LazyColumn(Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
@@ -209,10 +219,9 @@ internal fun RecordingsScreen(transcriptId: String?, onTranscriptOpened: () -> U
                 value = recordings.duration(item)
             }
             val elapsed = duration?.let { DateUtils.formatElapsedTime(it / 1000) }
-            val timestamp = item.modified.takeIf { it > 0 }?.let { date.format(Date(it)) }
-            val details = when {
-                timestamp != null && elapsed != null -> stringResource(R.string.archive_recording_details, timestamp, elapsed)
-                else -> timestamp ?: elapsed
+            val timestamp = item.modified.takeIf { it > 0 }?.let {
+                DateUtils.formatDateTime(context, it, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR or
+                    DateUtils.FORMAT_NUMERIC_DATE or DateUtils.FORMAT_SHOW_TIME)
             }
             val active = playing == item.uri
             var showRecordingActions by remember { mutableStateOf(false) }
@@ -238,7 +247,19 @@ internal fun RecordingsScreen(transcriptId: String?, onTranscriptOpened: () -> U
                     colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
                     leadingContent = { Icon(Icons.Outlined.GraphicEq, null, tint = MaterialTheme.colorScheme.primary) },
                     headlineContent = { Text(item.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                    supportingContent = if (details != null) ({ Text(details) }) else null,
+                    supportingContent = if (timestamp != null || elapsed != null) ({
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            timestamp?.let {
+                                RecordingDetail(Icons.Outlined.Event, stringResource(R.string.archive_recording_date), it)
+                            }
+                            elapsed?.let {
+                                RecordingDetail(Icons.Outlined.Timer, stringResource(R.string.archive_recording_duration), it)
+                            }
+                        }
+                    }) else null,
                     trailingContent = {
                         Row {
                             IconButton(onClick = ::togglePlayback) {

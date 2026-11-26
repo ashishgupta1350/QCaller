@@ -40,6 +40,7 @@ internal sealed interface SummaryPhase {
     data object Working : SummaryPhase
     data class Ready(val text: String, val refreshError: TranscriptionError? = null) : SummaryPhase
     data class Failed(val error: TranscriptionError) : SummaryPhase
+    data class ConfirmGroq(val gemini: Boolean, val previous: SummaryPhase) : SummaryPhase
 }
 
 class RecordingTranscriptsViewModel(application: Application) : AndroidViewModel(application) {
@@ -49,7 +50,7 @@ class RecordingTranscriptsViewModel(application: Application) : AndroidViewModel
     private val keys = TranscriptionKeyStore(application)
     private val transcriptionConsent = application.getSharedPreferences("transcription_consent", 0)
     private val transcripts = TranscriptStore(application)
-    private val transcriber = CallTranscriber(application)
+    private val summarizer = CallSummarizer()
     private val work = WorkManager.getInstance(application)
     private val selection = MutableStateFlow<TranscriptDialogState?>(null)
     private val summariesInProgress = mutableSetOf<SummaryRequest>()
@@ -71,7 +72,10 @@ class RecordingTranscriptsViewModel(application: Application) : AndroidViewModel
         val consent = current.phase as? TranscriptPhase.Confirm ?: return
         transcriptionConsent.edit().apply {
             if (consent.gemini) putBoolean("gemini", true)
-            if (consent.groq) putBoolean("groq", true)
+            if (consent.groq) {
+                putBoolean("groq", true)
+                putBoolean(GROQ_SUMMARY_CONSENT, true)
+            }
         }.apply()
         selection.value = current.copy(phase = TranscriptPhase.Working())
         val request = TranscriptionWorker.request(current.recording, summaryLanguage(), consent.gemini, consent.groq)
@@ -112,7 +116,8 @@ class RecordingTranscriptsViewModel(application: Application) : AndroidViewModel
                 selection.value = TranscriptDialogState(recording, phase, showTranscript)
                 if (!showTranscript && !ignoreFinished && enqueue == null && phase is TranscriptPhase.Confirm &&
                     (!phase.gemini || transcriptionConsent.getBoolean("gemini", false)) &&
-                    (!phase.groq || transcriptionConsent.getBoolean("groq", false))
+                    (!phase.groq || (transcriptionConsent.getBoolean("groq", false) &&
+                        transcriptionConsent.getBoolean(GROQ_SUMMARY_CONSENT, false)))
                 ) start()
             }
         }
@@ -158,12 +163,42 @@ class RecordingTranscriptsViewModel(application: Application) : AndroidViewModel
 
     private fun String?.toTranscriptionError() = TranscriptionError.entries.firstOrNull { it.name == this }
 
-    internal fun generateSummary() {
+    internal fun generateSummary(allowGroq: Boolean? = null) {
         val current = selection.value ?: return
         val ready = current.phase as? TranscriptPhase.Ready ?: return
-        if (ready.summary is SummaryPhase.Working) return
-        launchSummary(SummaryRequest(current.recording, summaryLanguage()), ready.text,
-            previous = ready.summary as? SummaryPhase.Ready)
+        if (ready.summary is SummaryPhase.Working || (allowGroq != null && ready.summary !is SummaryPhase.ConfirmGroq)) return
+        val previous = (ready.summary as? SummaryPhase.ConfirmGroq)?.previous ?: ready.summary
+        val request = SummaryRequest(current.recording, summaryLanguage())
+        viewModelScope.launch {
+            val configured = try {
+                readKeys()
+            } catch (error: TranscriptionException) {
+                if (selection.value == current) {
+                    val failure = (previous as? SummaryPhase.Ready)?.copy(refreshError = error.error)
+                        ?: SummaryPhase.Failed(error.error)
+                    selection.value = current.copy(phase = ready.copy(summary = failure))
+                }
+                return@launch
+            }
+            if (selection.value != current) return@launch
+            if (allowGroq == true) transcriptionConsent.edit().putBoolean(GROQ_SUMMARY_CONSENT, true).apply()
+            if (allowGroq == null && configured.groq != null &&
+                !transcriptionConsent.getBoolean(GROQ_SUMMARY_CONSENT, false)) {
+                selection.value = current.copy(phase = ready.copy(summary = SummaryPhase.ConfirmGroq(
+                    configured.gemini.isNotEmpty(), previous
+                )))
+            } else {
+                val authorized = if (allowGroq == false) configured.copy(groq = null) else configured
+                launchSummary(request, ready.text, authorized, previous = previous as? SummaryPhase.Ready)
+            }
+        }
+    }
+
+    internal fun cancelSummaryConsent() {
+        val current = selection.value ?: return
+        val ready = current.phase as? TranscriptPhase.Ready ?: return
+        val consent = ready.summary as? SummaryPhase.ConfirmGroq ?: return
+        selection.value = current.copy(phase = ready.copy(summary = consent.previous))
     }
 
     private fun summaryLanguage(): SummaryLanguage =
@@ -188,13 +223,14 @@ class RecordingTranscriptsViewModel(application: Application) : AndroidViewModel
     private fun launchSummary(
         request: SummaryRequest,
         text: String,
+        authorizedKeys: TranscriptionKeys,
         previous: SummaryPhase.Ready? = null
     ) {
         if (!summariesInProgress.add(request)) return
         selection.value = selection.value?.copy(phase = TranscriptPhase.Ready(text, SummaryPhase.Working))
         viewModelScope.launch {
             try {
-                val result = createSummary(request, text)
+                val result = createSummary(request, text, authorizedKeys)
                 val summary = if (result is SummaryPhase.Failed && previous != null) {
                     previous.copy(refreshError = result.error)
                 } else result
@@ -212,10 +248,11 @@ class RecordingTranscriptsViewModel(application: Application) : AndroidViewModel
 
     private suspend fun createSummary(
         request: SummaryRequest,
-        text: String
+        text: String,
+        authorizedKeys: TranscriptionKeys
     ): SummaryPhase {
         return try {
-            val summaryText = transcriber.summarize(text, request.language, readKeys().gemini)
+            val summaryText = summarizer.summarize(text, request.language, authorizedKeys)
             withContext(Dispatchers.IO) {
                 ensureActive()
                 try {
@@ -234,3 +271,5 @@ class RecordingTranscriptsViewModel(application: Application) : AndroidViewModel
         }
     }
 }
+
+private const val GROQ_SUMMARY_CONSENT = "groq_summary"

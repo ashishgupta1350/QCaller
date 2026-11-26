@@ -6,13 +6,17 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.net.Uri
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
+import androidx.work.ForegroundInfo
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.kitsumed.shizucallrecorder.MainActivity
@@ -36,16 +40,19 @@ class TranscriptionWorker(context: Context, parameters: WorkerParameters) : Coro
             ?: SummaryLanguage.English
         val store = TranscriptStore(applicationContext)
         val transcriber = CallTranscriber(applicationContext)
+        val summarizer = CallSummarizer()
+        val allowGroqSummary = inputData.getBoolean("summaryGroq", false)
         val keys = try {
-            TranscriptionKeyStore(applicationContext).read().let {
-                TranscriptionKeys(it.gemini.takeIf { inputData.getBoolean("gemini", false) }.orEmpty(),
-                    it.groq.takeIf { inputData.getBoolean("groq", false) })
-            }
+            TranscriptionKeyStore(applicationContext).read()
         } catch (_: Exception) {
             return@withContext Result.failure(workDataOf(ERROR to TranscriptionError.Storage.name))
         }
+        val gemini = keys.gemini.takeIf { inputData.getBoolean("gemini", false) }.orEmpty()
+        val audioKeys = TranscriptionKeys(gemini, keys.groq.takeIf { inputData.getBoolean("groq", false) })
+        val summaryKeys = TranscriptionKeys(gemini, keys.groq.takeIf { allowGroqSummary })
+        startForegroundProgress()
         try {
-            val text = storage { store.read(recording) } ?: transcriber.transcribe(recording, keys) { part, total, stage ->
+            val text = storage { store.read(recording) } ?: transcriber.transcribe(recording, audioKeys) { part, total, stage ->
                 setProgress(workDataOf(PART to part, TOTAL to total, STAGE to stage.name))
             }.also {
                 ensureActive()
@@ -56,7 +63,7 @@ class TranscriptionWorker(context: Context, parameters: WorkerParameters) : Coro
             showTranscriptReady(applicationContext, recording)
             val summaryError = try {
                 if (storage { store.readSummary(recording, language) }.isNullOrBlank()) {
-                    val summary = transcriber.summarize(text, language, keys.gemini)
+                    val summary = summarizer.summarize(text, language, summaryKeys)
                     ensureActive()
                     storage { store.saveSummary(recording, language, summary) }
                 }
@@ -72,10 +79,35 @@ class TranscriptionWorker(context: Context, parameters: WorkerParameters) : Coro
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: TranscriptionException) {
-            if (error.error == TranscriptionError.Network && runAttemptCount < 2) Result.retry()
+            if (error.error in setOf(TranscriptionError.Network, TranscriptionError.Timeout) && runAttemptCount < 2) Result.retry()
             else Result.failure(workDataOf(ERROR to error.error.name))
         } catch (_: Exception) {
             Result.failure(workDataOf(ERROR to TranscriptionError.Provider.name))
+        }
+    }
+
+    private suspend fun startForegroundProgress() {
+        val context = applicationContext
+        context.getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(WORK_CHANNEL, context.getString(R.string.transcript_work_channel),
+                NotificationManager.IMPORTANCE_LOW)
+        )
+        val notification = NotificationCompat.Builder(context, WORK_CHANNEL)
+            .setSmallIcon(R.drawable.ic_qcaller_transcript)
+            .setContentTitle(context.getString(R.string.transcript_work_running))
+            .setProgress(0, 0, true)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .addAction(0, context.getString(android.R.string.cancel),
+                WorkManager.getInstance(context).createCancelPendingIntent(id))
+            .build()
+        try {
+            setForeground(ForegroundInfo(id.hashCode() and Int.MAX_VALUE, notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC))
+        } catch (_: IllegalStateException) {
+            // A queued job may start when Android disallows foreground services.
+            Log.w(TRANSCRIPTION_LOG, "Foreground progress is unavailable for this run")
         }
     }
 
@@ -86,6 +118,7 @@ class TranscriptionWorker(context: Context, parameters: WorkerParameters) : Coro
     }
 
     internal companion object {
+        private const val WORK_CHANNEL = "transcription_progress"
         const val PART = "part"
         const val TOTAL = "total"
         const val STAGE = "stage"
@@ -101,7 +134,8 @@ class TranscriptionWorker(context: Context, parameters: WorkerParameters) : Coro
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .setInputData(workDataOf(
                     "uri" to recording.uri.toString(), "name" to recording.name, "modified" to recording.modified,
-                    "mime" to recording.mimeType, "language" to language.name, "gemini" to gemini, "groq" to groq
+                    "mime" to recording.mimeType, "language" to language.name, "gemini" to gemini, "groq" to groq,
+                    "summaryGroq" to groq
                 ))
                 .build()
     }

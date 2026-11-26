@@ -16,7 +16,8 @@
     <string name="archive_search">Search recordings</string>
     <string name="archive_clear_search">Clear search</string>
     <string name="archive_no_matches">No recordings match your search.</string>
-    <string name="archive_recording_details">%1$s · %2$s</string>
+    <string name="archive_recording_date">Date and time</string>
+    <string name="archive_recording_duration">Duration</string>
     <string name="archive_read_folder">Reading the folder. If the list stays empty, reselect the local folder in Setup.</string>
     <string name="archive_empty">No recordings in this folder yet.</string>
     <string name="archive_play_error">Couldn’t play this recording.</string>

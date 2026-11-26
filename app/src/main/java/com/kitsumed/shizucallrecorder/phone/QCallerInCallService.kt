@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.OutcomeReceiver
+import android.os.PowerManager
 import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.CallEndpoint
@@ -43,6 +44,7 @@ internal data class PhoneCall(
     val incoming: Boolean
 ) {
     val ringing get() = state == Call.STATE_RINGING || state == Call.STATE_SIMULATED_RINGING
+    val ongoing get() = state == Call.STATE_ACTIVE || state == Call.STATE_HOLDING
 }
 
 internal enum class CallAction { Answer, Decline, End, Hold, Resume }
@@ -57,11 +59,16 @@ internal object PhoneCalls {
 
     fun replace(calls: List<PhoneCall>) { active.value = calls }
     fun action(id: String, action: CallAction) { service?.action(id, action) }
+    fun open(id: String) { service?.showCall(id) }
 }
 
 class CallControlReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.data?.lastPathSegment ?: return
+        if (intent.action == CallEndedNotice.DISMISS) {
+            id.toLongOrNull()?.let { CallEndedNotice.dismiss(context, it) }
+            return
+        }
         val action = CallAction.entries.firstOrNull { it.name == intent.action } ?: return
         PhoneCalls.action(id, action)
     }
@@ -69,9 +76,14 @@ class CallControlReceiver : BroadcastReceiver() {
 
 class QCallerInCallService : InCallService() {
     private val entries = linkedMapOf<String, Call>()
+    private val connectedCalls = mutableSetOf<String>()
     private val shown = mutableMapOf<String, PhoneCall>()
     private val main = Handler(Looper.getMainLooper())
     private val notifications by lazy { getSystemService(NotificationManager::class.java) }
+    private var bannerCall: PhoneCall? = null
+    private var dismissBanner: (() -> Unit)? = null
+    private var earpiece = false
+    private var proximityLock: PowerManager.WakeLock? = null
 
     private val callback = object : Call.Callback() {
         override fun onStateChanged(call: Call, state: Int) = publish()
@@ -93,6 +105,7 @@ class QCallerInCallService : InCallService() {
 
     override fun onCallAdded(call: Call) {
         if (call.details.hasProperty(Call.Details.PROPERTY_SELF_MANAGED)) return
+        CallEndedNotice.dismiss(this)
         val id = UUID.randomUUID().toString()
         entries[id] = call
         call.registerCallback(callback, main)
@@ -104,7 +117,7 @@ class QCallerInCallService : InCallService() {
         val id = entries.entries.firstOrNull { it.value === call }?.key ?: return
         call.unregisterCallback(callback)
         entries.remove(id)
-        publish()
+        publish(removedConnectedCall = connectedCalls.remove(id))
         if (entries.isEmpty()) DriveBackup.scanAfterCall(applicationContext)
     }
 
@@ -116,6 +129,7 @@ class QCallerInCallService : InCallService() {
     override fun onDestroy() {
         entries.values.forEach { it.unregisterCallback(callback) }
         entries.clear()
+        connectedCalls.clear()
         publish()
         if (PhoneCalls.service === this) {
             PhoneCalls.service = null
@@ -154,6 +168,8 @@ class QCallerInCallService : InCallService() {
         if (Build.VERSION.SDK_INT >= 34) return
         val routes = legacyRoutes.filterKeys { it and audioState.supportedRouteMask != 0 }
         PhoneCalls.audio.value = CallAudio(audioState.isMuted, legacyRoutes[audioState.route], routes.values.toList())
+        earpiece = audioState.route == CallAudioState.ROUTE_EARPIECE
+        updateProximity()
     }
 
     @RequiresApi(34)
@@ -168,6 +184,8 @@ class QCallerInCallService : InCallService() {
     @RequiresApi(34)
     override fun onCallEndpointChanged(callEndpoint: CallEndpoint) {
         PhoneCalls.audio.value = PhoneCalls.audio.value.copy(route = callEndpoint.endpointName.toString())
+        earpiece = callEndpoint.endpointType == CallEndpoint.TYPE_EARPIECE
+        updateProximity()
     }
 
     @RequiresApi(34)
@@ -193,11 +211,17 @@ class QCallerInCallService : InCallService() {
         CallAudioState.ROUTE_SPEAKER to getString(R.string.call_speaker)
     )
 
-    private fun publish() {
+    private fun publish(removedConnectedCall: Boolean = false) {
+        var ended = removedConnectedCall
         val current = entries.mapNotNull { (id, call) ->
             val state = stateOf(call)
-            if (state == Call.STATE_DISCONNECTED || state == Call.STATE_DISCONNECTING) return@mapNotNull null
             val details = call.details
+            if (state == Call.STATE_DISCONNECTED) {
+                if (connectedCalls.remove(id)) ended = true
+                return@mapNotNull null
+            }
+            if (state == Call.STATE_DISCONNECTING) return@mapNotNull null
+            if (state == Call.STATE_ACTIVE || state == Call.STATE_HOLDING || details.connectTimeMillis > 0) connectedCalls.add(id)
             val presentationAllowed = details.handlePresentation == android.telecom.TelecomManager.PRESENTATION_ALLOWED
             val name = details.contactDisplayName ?: details.callerDisplayName
             PhoneCall(id, state, name?.takeIf { presentationAllowed && it.isNotBlank() },
@@ -206,6 +230,9 @@ class QCallerInCallService : InCallService() {
                 details.callDirection == Call.Details.DIRECTION_INCOMING)
         }
         PhoneCalls.replace(current)
+        updateProximity()
+        updateBanner(current.firstOrNull(PhoneCall::ringing))
+        if (ended && current.isEmpty()) CallEndedNotice.show(this)
         val removed = shown.keys - current.map(PhoneCall::id).toSet()
         removed.forEach { shown.remove(it); notifications.cancel(it, NOTIFICATION_ID) }
         current.forEach {
@@ -214,6 +241,40 @@ class QCallerInCallService : InCallService() {
                 if (previous != null && previous.ringing != it.ringing) notifications.cancel(it.id, NOTIFICATION_ID)
                 post(it)
             }
+        }
+    }
+
+    @SuppressLint("WakelockTimeout") // Telecom call/route callbacks release this display-only lock.
+    private fun updateProximity() {
+        val hasHandsetCall = entries.values.any { call ->
+            val state = stateOf(call)
+            VideoProfile.isAudioOnly(call.details.videoState) && (state == Call.STATE_ACTIVE ||
+                (call.details.callDirection == Call.Details.DIRECTION_OUTGOING &&
+                    (state == Call.STATE_DIALING || state == Call.STATE_CONNECTING)))
+        }
+        if (!earpiece || !hasHandsetCall) {
+            proximityLock?.takeIf { it.isHeld }?.release(
+                if (earpiece && !hasHandsetCall) PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY else 0
+            )
+            return
+        }
+        val lock = proximityLock ?: getSystemService(PowerManager::class.java)?.let { power ->
+            if (!power.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) return
+            power.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "$packageName:call-proximity").apply {
+                setReferenceCounted(false)
+            }.also { proximityLock = it }
+        } ?: return
+        if (!lock.isHeld) lock.acquire()
+    }
+
+    private fun updateBanner(call: PhoneCall?) {
+        if (bannerCall == call) return
+        dismissBanner?.invoke()
+        dismissBanner = null
+        bannerCall = call
+        if (call == null || !PhoneOptions(this).callerIdEnabled || !isDefaultPhoneApp()) return
+        dismissBanner = CallerIdBanner.showControls(this, call, open = { showCall(call.id) }) { selected ->
+            action(call.id, selected)
         }
     }
 
@@ -228,7 +289,8 @@ class QCallerInCallService : InCallService() {
             .setName(call.name ?: call.number ?: getString(R.string.call_unknown))
             .setImportant(true)
             .build()
-        val canShowFullScreen = call.ringing && (Build.VERSION.SDK_INT < 34 || notifications.canUseFullScreenIntent())
+        val hasBanner = call.ringing && bannerCall?.id == call.id && dismissBanner != null
+        val canShowFullScreen = call.ringing && !hasBanner && (Build.VERSION.SDK_INT < 34 || notifications.canUseFullScreenIntent())
         val public = NotificationCompat.Builder(this, channel)
             .setSmallIcon(R.drawable.ic_qcaller_call)
             .setContentTitle(getString(if (call.ringing) R.string.call_incoming else R.string.call_ongoing))
@@ -248,36 +310,48 @@ class QCallerInCallService : InCallService() {
             .setUsesChronometer(call.connected > 0)
             .setWhen(call.connected.takeIf { it > 0 } ?: call.started)
             .setPriority(if (call.ringing) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_LOW)
+        if (hasBanner) notification.setSilent(true)
         if (call.ringing) {
-            if (!notifications.areNotificationsEnabled()) showCall(call.id)
+            if (!hasBanner && (!notifications.areNotificationsEnabled() ||
+                    notifications.getNotificationChannel(channel)?.importance == NotificationManager.IMPORTANCE_NONE)) {
+                showCall(call.id)
+            }
             val decline = control(CallAction.Decline)
             val answer = control(CallAction.Answer)
-            if (canShowFullScreen) {
-                notification.setStyle(NotificationCompat.CallStyle.forIncomingCall(person, decline, answer))
-                    .setFullScreenIntent(open, true)
-                try {
-                    notifications.notify(call.id, NOTIFICATION_ID, notification.build())
-                    return
-                } catch (_: IllegalArgumentException) {
-                    notification.setStyle(null).setFullScreenIntent(null, false)
-                } catch (_: SecurityException) {
-                    showCall(call.id)
-                    return
-                }
+            notification.setStyle(NotificationCompat.CallStyle.forIncomingCall(person, decline, answer)
+                .setAnswerButtonColorHint(answerCallColor)
+                .setDeclineButtonColorHint(declineCallColor))
+            if (canShowFullScreen) notification.setFullScreenIntent(open, true)
+            try {
+                notifications.notify(call.id, NOTIFICATION_ID, notification.build())
+                return
+            } catch (_: IllegalArgumentException) {
+                // Some Android versions require a full-screen intent for a CallStyle card.
+                notification.setStyle(null)
+            } catch (_: SecurityException) {
+                notification.setStyle(null).setFullScreenIntent(null, false)
             }
             notification.addAction(android.R.drawable.ic_menu_close_clear_cancel, getString(R.string.call_decline), decline)
                 .addAction(R.drawable.ic_qcaller_call, getString(R.string.call_answer), answer)
-        } else notification.addAction(android.R.drawable.ic_menu_close_clear_cancel, getString(R.string.call_end),
-            control(CallAction.End))
+        } else if (call.ongoing) {
+            notification.setColor(answerCallColor).setStyle(NotificationCompat.CallStyle.forOngoingCall(person, control(CallAction.End)))
+        } else notification.addAction(android.R.drawable.ic_menu_close_clear_cancel, getString(R.string.call_end), control(CallAction.End))
         try {
             notifications.notify(call.id, NOTIFICATION_ID, notification.build())
+        } catch (_: IllegalArgumentException) {
+            if (call.ongoing) {
+                notification.setStyle(null).addAction(android.R.drawable.ic_menu_close_clear_cancel,
+                    getString(R.string.call_end), control(CallAction.End))
+                runCatching { notifications.notify(call.id, NOTIFICATION_ID, notification.build()) }
+            }
         } catch (_: SecurityException) {
-            if (call.ringing) showCall(call.id)
+            if (call.ringing && !hasBanner) showCall(call.id)
         }
     }
 
-    private fun showCall(id: String, showDialpad: Boolean = false) {
-        startActivity(callIntent(id).putExtra(EXTRA_DIALPAD, showDialpad))
+    internal fun showCall(id: String, showDialpad: Boolean = false) {
+        if (id !in entries) return
+        runCatching { startActivity(callIntent(id).putExtra(EXTRA_DIALPAD, showDialpad)) }
     }
 
     private fun callIntent(id: String) = Intent(this, LiveCallActivity::class.java)

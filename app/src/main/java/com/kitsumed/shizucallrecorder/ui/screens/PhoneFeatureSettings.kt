@@ -77,12 +77,21 @@ internal fun SettingsOverview(
                     else selectPhone.launch(roles.createRequestRoleIntent(RoleManager.ROLE_DIALER))
                 }
                 SettingsDivider()
+                if (defaultPhone && android.os.Build.VERSION.SDK_INT >= 34) {
+                    SettingsLink(R.string.caller_full_screen_setting, R.string.caller_full_screen_help) {
+                        runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                            Uri.fromParts("package", context.packageName, null))) }
+                    }
+                    SettingsDivider()
+                }
             }
             SettingsLink(R.string.settings_speed_dial, R.string.settings_speed_summary) { onNavigate(ArchiveSettingsPage.SpeedDial) }
             SettingsDivider()
             SettingsLink(R.string.settings_answer_end, R.string.settings_answer_summary) { onNavigate(ArchiveSettingsPage.AnswerEnd) }
         }
         PreferenceGroup {
+            SettingsLink(R.string.tab_recordings) { onNavigate(ArchiveSettingsPage.Recordings) }
+            SettingsDivider()
             SettingsLink(R.string.setup_recorder_title) { onNavigate(ArchiveSettingsPage.Recording) }
             SettingsDivider()
             SettingsLink(R.string.drive_title) { onNavigate(ArchiveSettingsPage.Drive) }

@@ -330,8 +330,7 @@ private fun CallNotesDialog(
                     ) {
                         if (!transcriptSelected && savedSummary != null) {
                             savedSummary.refreshError?.let { error ->
-                                val message = if (error == TranscriptionError.Provider) R.string.transcription_summary_refresh_error
-                                    else error.message
+                                val message = error.summaryMessage(R.string.transcription_summary_refresh_error)
                                 Text(stringResource(message), color = MaterialTheme.colorScheme.error)
                             }
                             if (savedSummary.refreshError.opensKeySettings()) {
@@ -339,7 +338,7 @@ private fun CallNotesDialog(
                                     Text(stringResource(R.string.transcription_settings_title))
                                 }
                             } else {
-                                TextButton(onClick = viewModel::generateSummary) {
+                                TextButton(onClick = { viewModel.generateSummary() }) {
                                     Text(stringResource(R.string.transcription_summary_regenerate))
                                 }
                             }
@@ -354,8 +353,11 @@ private fun CallNotesDialog(
                                 LinearProgressIndicator(Modifier.fillMaxWidth())
                             }
                             summary is SummaryPhase.Failed -> Text(stringResource(
-                                if (summary.error == TranscriptionError.Provider) R.string.transcription_summary_error
-                                else summary.error.message
+                                summary.error.summaryMessage(R.string.transcription_summary_error)
+                            ))
+                            summary is SummaryPhase.ConfirmGroq -> Text(stringResource(
+                                if (summary.gemini) R.string.transcription_summary_consent_groq
+                                else R.string.transcription_summary_consent_groq_only
                             ))
                             else -> Text(stringResource(R.string.transcription_summary_send_notice))
                         }
@@ -376,12 +378,25 @@ private fun CallNotesDialog(
                             val action = if (transcriptSelected) R.string.transcription_copy else R.string.transcription_summary_copy
                             Text(stringResource(if (copied) R.string.transcription_copied else action))
                         }
+                        summary is SummaryPhase.ConfirmGroq -> {
+                            TextButton(onClick = viewModel::cancelSummaryConsent) {
+                                Text(stringResource(android.R.string.cancel))
+                            }
+                            if (summary.gemini) {
+                                TextButton(onClick = { viewModel.generateSummary(allowGroq = false) }) {
+                                    Text(stringResource(R.string.transcription_summary_gemini_only))
+                                }
+                            }
+                            TextButton(onClick = { viewModel.generateSummary(allowGroq = true) }) {
+                                Text(stringResource(R.string.transcription_summary_send))
+                            }
+                        }
                         summary is SummaryPhase.Failed && summary.error.opensKeySettings() -> TextButton(onClick = {
                             viewModel.close()
                             onGeminiSettings()
                         }) { Text(stringResource(R.string.transcription_settings_title)) }
                         summary is SummaryPhase.Missing || summary is SummaryPhase.Failed -> {
-                            TextButton(onClick = viewModel::generateSummary) {
+                            TextButton(onClick = { viewModel.generateSummary() }) {
                                 Text(stringResource(if (summary is SummaryPhase.Missing) R.string.transcription_summary_generate
                                     else R.string.transcription_try_again))
                             }
@@ -395,3 +410,10 @@ private fun CallNotesDialog(
 
 private fun TranscriptionError?.opensKeySettings(): Boolean =
     this == TranscriptionError.Key || this == TranscriptionError.SummaryKey
+
+private fun TranscriptionError.summaryMessage(providerMessage: Int): Int = when (this) {
+    TranscriptionError.Provider -> providerMessage
+    TranscriptionError.Incomplete -> R.string.transcription_error_summary_incomplete
+    TranscriptionError.AudioTooLarge -> R.string.transcription_error_summary_size
+    else -> message
+}
