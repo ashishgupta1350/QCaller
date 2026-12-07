@@ -18,6 +18,8 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.kitsumed.shizucallrecorder.enterprise.Enterprise
+import com.kitsumed.shizucallrecorder.enterprise.EnterpriseRules
 import com.kitsumed.shizucallrecorder.phone.CallEndedNotice
 import com.kitsumed.shizucallrecorder.transcription.ACTION_OPEN_TRANSCRIPT
 import com.kitsumed.shizucallrecorder.transcription.EXTRA_TRANSCRIPT_ID
@@ -27,6 +29,10 @@ internal sealed interface AppRoute {
     data class Dial(val number: String) : AppRoute
     data class Transcript(val id: String) : AppRoute
     data object Updates : AppRoute
+    /** QCaller Enterprise: a CRM notification opens the lead. */
+    data class CrmLead(val id: String) : AppRoute
+    /** QCaller Enterprise: a scanned `qcaller-enterprise://pair` link fills in Settings › Company. */
+    data class PairCompany(val link: String) : AppRoute
 }
 
 class MainActivity : AppCompatActivity() {
@@ -42,6 +48,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         AppUpdates.schedule(this)
+        Enterprise.appOpened(this)
     }
 
     override fun onStart() {
@@ -66,6 +73,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun readRoute(intent: Intent) {
+        if (intent.action == Intent.ACTION_VIEW && intent.data?.scheme == Enterprise.PAIR_SCHEME) {
+            route = intent.dataString?.takeIf { EnterpriseRules.parsePairLink(it) != null }?.let(AppRoute::PairCompany)
+            return
+        }
         route = when (intent.action) {
             Intent.ACTION_DIAL, Intent.ACTION_VIEW -> {
                 val number = intent.data?.takeIf { it.scheme == "tel" }?.schemeSpecificPart
@@ -75,6 +86,8 @@ class MainActivity : AppCompatActivity() {
             ACTION_OPEN_UPDATES -> AppRoute.Updates
             ACTION_OPEN_TRANSCRIPT -> intent.getStringExtra(EXTRA_TRANSCRIPT_ID)
                 ?.takeIf(TranscriptStore::isId)?.let(AppRoute::Transcript)
+            Enterprise.ACTION_OPEN_LEAD -> intent.getStringExtra(Enterprise.EXTRA_LEAD_ID)
+                ?.takeIf(EnterpriseRules::isServerId)?.let(AppRoute::CrmLead)
             else -> null
         }
     }

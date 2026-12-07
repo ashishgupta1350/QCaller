@@ -83,7 +83,7 @@ internal fun ActiveCallStatus(call: PhoneCall, modifier: Modifier = Modifier, on
                 Text(stringResource(if (call.state == Call.STATE_HOLDING) R.string.call_held else R.string.call_ongoing),
                     style = MaterialTheme.typography.titleSmall)
                 val identity = if (call.conference) stringResource(R.string.call_conference)
-                    else call.name ?: call.number?.let { displayPhoneNumber(it, region) } ?: stringResource(R.string.call_unknown)
+                    else call.name ?: call.maskedNumber ?: call.number?.let { displayPhoneNumber(it, region) } ?: stringResource(R.string.call_unknown)
                 Text(identity, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
             }
             if (call.connected > 0) Text(DateUtils.formatElapsedTime(elapsed), style = MaterialTheme.typography.labelLarge)

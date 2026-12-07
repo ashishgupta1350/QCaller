@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.content.IntentCompat
 import com.kitsumed.shizucallrecorder.system.storage.RecordingStorage
+import com.kitsumed.shizucallrecorder.enterprise.Enterprise
 import com.kitsumed.shizucallrecorder.IShellService
 import com.kitsumed.shizucallrecorder.R
 import com.kitsumed.shizucallrecorder.data.AppPreferences
@@ -404,7 +405,11 @@ class RecordingForegroundService : Service() {
 
         AppLogger.i("Stopping active recording session, removing foreground notification and stopping service...")
         activeSession.release()
-        activeSession.currentRecordingUri?.let { RecordingStorage.recordingFinished(applicationContext, it) }
+        activeSession.currentRecordingUri?.let {
+            RecordingStorage.recordingFinished(applicationContext, it)
+            val call = activeSession.initializationMetadata
+            Enterprise.recordingFinished(applicationContext, it, call.getBestNumber(), call.direction)
+        }
 
         // If the user has enabled post-recording file actions, show a notification with options.
         if (appPreferences.isPostRecordingFileActionsNotificationEnabled()) {

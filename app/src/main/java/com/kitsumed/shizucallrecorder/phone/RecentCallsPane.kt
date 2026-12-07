@@ -41,6 +41,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kitsumed.shizucallrecorder.R
+import com.kitsumed.shizucallrecorder.enterprise.Enterprise
+import com.kitsumed.shizucallrecorder.enterprise.EnterpriseSession
+import com.kitsumed.shizucallrecorder.enterprise.LeadIdentity
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
@@ -64,6 +67,11 @@ internal fun RecentCallsPane(editing: Boolean, onEdit: (Boolean) -> Unit, onCall
     var confirmDeletion by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf<Int?>(null) }
     val date = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
+    // QCaller Enterprise: CRM leads show the lead name and, for reps, a masked number.
+    val crmAccount by remember(context) { EnterpriseSession.get(context).account }.collectAsStateWithLifecycle()
+    val crmLeads = remember(crmAccount, entries) { mutableMapOf<String, LeadIdentity?>() }
+    fun crm(number: String): LeadIdentity? =
+        if (crmAccount == null) null else crmLeads.getOrPut(number) { Enterprise.identity(context, number) }
     val writePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         if (allowed) confirmDeletion = true else feedback = R.string.recent_delete_permission
     }
@@ -112,7 +120,8 @@ internal fun RecentCallsPane(editing: Boolean, onEdit: (Boolean) -> Unit, onCall
         }
         items(calls, key = RecentCall::id) { call ->
             val number = dialable(call.number)
-            val title = call.name?.takeIf(String::isNotBlank)
+            val lead = crm(call.number)
+            val title = lead?.name ?: call.name?.takeIf(String::isNotBlank)
                 ?: displayPhoneNumber(call.number, region).ifBlank { stringResource(R.string.sms_unknown_sender) }
             val subtitle = stringResource(R.string.phone_call_details,
                 stringResource(callDirectionLabel(call.type)), date.format(Date(call.date)))
@@ -131,7 +140,9 @@ internal fun RecentCallsPane(editing: Boolean, onEdit: (Boolean) -> Unit, onCall
     details?.let { call ->
         val number = dialable(call.number)
         val normalized = remember(number, region) { reputationNumber(number, region) }
-        val displayNumber = displayPhoneNumber(call.number, region)
+        val lead = crm(call.number)
+        val masked = lead?.masked != null
+        val displayNumber = lead?.masked ?: displayPhoneNumber(call.number, region)
         val reputation = remember(context) { SpamReputation.get(context) }
         val marked by produceState(false, normalized) {
             if (normalized != null) value = withContext(Dispatchers.IO) {
@@ -140,14 +151,14 @@ internal fun RecentCallsPane(editing: Boolean, onEdit: (Boolean) -> Unit, onCall
         }
         AlertDialog(
             onDismissRequest = { details = null },
-            title = { Text(call.name ?: displayNumber.ifBlank { stringResource(R.string.sms_unknown_sender) }) },
+            title = { Text(lead?.name ?: call.name ?: displayNumber.ifBlank { stringResource(R.string.sms_unknown_sender) }) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     if (displayNumber.isNotBlank()) Text(displayNumber)
                     Text(stringResource(R.string.phone_call_details, stringResource(callDirectionLabel(call.type)),
                         date.format(Date(call.date))))
                     if (call.duration > 0) Text(stringResource(R.string.recent_duration, DateUtils.formatElapsedTime(call.duration)))
-                    if (number.isNotBlank()) {
+                    if (number.isNotBlank() && !masked) {
                         TextButton(onClick = {
                             context.getSystemService(ClipboardManager::class.java)
                                 ?.setPrimaryClip(ClipData.newPlainText(null, call.number))
@@ -183,7 +194,7 @@ internal fun RecentCallsPane(editing: Boolean, onEdit: (Boolean) -> Unit, onCall
         AlertDialog(
             onDismissRequest = { redial = null },
             title = { Text(stringResource(R.string.recent_confirm_title)) },
-            text = { Text(displayPhoneNumber(number, region)) },
+            text = { Text(crm(number)?.masked ?: displayPhoneNumber(number, region)) },
             confirmButton = {
                 TextButton(onClick = { redial = null; onCall(number) }) { Text(stringResource(R.string.phone_call)) }
             },

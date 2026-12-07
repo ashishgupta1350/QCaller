@@ -430,7 +430,9 @@ class LiveCallActivity : AppCompatActivity() {
             Text(title, style = if (compact) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (call.number != null && call.name != null && !call.conference) {
-                val number = remember(call.number) { displayPhoneNumber(call.number, phoneRegion(this@LiveCallActivity)) }
+                val number = remember(call.number, call.maskedNumber) {
+                    call.maskedNumber ?: displayPhoneNumber(call.number, phoneRegion(this@LiveCallActivity))
+                }
                 if (number != title) Text(number, style = MaterialTheme.typography.bodyLarge, color = Color(0xFFCDD7E5))
             }
             if (spam) Text(stringResource(R.string.call_spam), color = Color(0xFFFFC1BD), style = MaterialTheme.typography.labelLarge)
@@ -448,7 +450,7 @@ class LiveCallActivity : AppCompatActivity() {
     @Composable
     private fun callTitle(call: PhoneCall): String =
         if (call.conference) stringResource(R.string.call_conference)
-        else call.name ?: call.number?.let { remember(it) { displayPhoneNumber(it, phoneRegion(this@LiveCallActivity)) } }
+        else call.name ?: call.maskedNumber ?: call.number?.let { remember(it) { displayPhoneNumber(it, phoneRegion(this@LiveCallActivity)) } }
             ?: stringResource(R.string.call_unknown)
 
     @SuppressLint("MissingPermission")

@@ -241,6 +241,7 @@ internal fun RecordingTranscriptDialog(
                 when (phase) {
                     TranscriptPhase.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
                     TranscriptPhase.NeedsKey -> Text(stringResource(R.string.transcription_add_key_first))
+                    TranscriptPhase.SentToCrm -> Text(stringResource(R.string.transcription_sent_to_crm))
                     is TranscriptPhase.Confirm -> Text(stringResource(when {
                         phase.gemini && phase.groq -> R.string.transcription_send_notice_with_groq
                         phase.groq -> R.string.transcription_send_notice_groq_only

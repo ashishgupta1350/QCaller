@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="enterprise_title">QCaller Enterprise</string>
+    <string name="enterprise_company_title">Company</string>
+    <string name="enterprise_company_summary">Pair this phone with your company’s CRM</string>
+    <string name="enterprise_company_summary_paired">Paired with %1$s</string>
+
+    <!-- Pairing -->
+    <string name="enterprise_pair_explanation">Ask your company owner for the CRM address and an 8-digit pairing code (Team › Pair phone). The code works once, for 10 minutes. You can also paste or open the pairing link from the QR code.</string>
+    <string name="enterprise_server">CRM address</string>
+    <string name="enterprise_code">Pairing code</string>
+    <string name="enterprise_paste_link">Paste pairing link</string>
+    <string name="enterprise_pair_link_invalid">The clipboard doesn’t have a QCaller Enterprise pairing link.</string>
+    <string name="enterprise_server_invalid">Enter the CRM address, for example https://crm.example.com.</string>
+    <string name="enterprise_pair">Pair this phone</string>
+    <string name="enterprise_pair_privacy">After pairing, QCaller shows your company’s call list and sends call details and recordings to the CRM as your company’s upload policy says. Calls you keep private stay on this phone.</string>
+    <string name="enterprise_paired_as">%1$s · %2$s</string>
+    <string name="enterprise_role_rep">Sales rep</string>
+    <string name="enterprise_role_manager">Manager</string>
+    <string name="enterprise_role_owner">Owner</string>
+    <string name="enterprise_policy_all">Your company uploads every call to the CRM.</string>
+    <string name="enterprise_policy_leads">Your company uploads calls with CRM leads. Other calls stay on this phone.</string>
+    <string name="enterprise_policy_choose">After each call, you choose: Send to CRM or Keep private.</string>
+    <string name="enterprise_queue">%1$d calls waiting to be sent</string>
+    <string name="enterprise_masking_note">Lead numbers are masked in QCaller’s screens and notifications. Android’s own call log still stores the full number, and another phone app may show it.</string>
+    <string name="enterprise_sync">Sync now</string>
+    <string name="enterprise_unpair">Unpair</string>
+    <string name="enterprise_unpair_confirm">This phone stops sending calls to the CRM and forgets the company’s lead list. Calls waiting to be sent are dropped.</string>
+    <string name="enterprise_unpaired">This phone was unpaired — pair again</string>
+    <string name="enterprise_unpaired_detail">The CRM no longer accepts this phone. Ask your company owner for a new pairing code.</string>
+    <string name="enterprise_pair_again">Pair again</string>
+
+    <!-- Today and lead screen -->
+    <string name="enterprise_today">Today</string>
+    <string name="enterprise_today_empty">No calls due right now. Pull down to refresh.</string>
+    <string name="enterprise_lead_details">Lead details</string>
+    <string name="enterprise_reason_new">New</string>
+    <string name="enterprise_reason_retry">Retry</string>
+    <string name="enterprise_reason_follow_up">Follow-up</string>
+    <string name="enterprise_reason_follow_up_at">Follow-up %1$s</string>
+    <string name="enterprise_next_call">Next call: %1$s</string>
+    <string name="enterprise_stage">Stage</string>
+    <string name="enterprise_lost_reason">Why was it lost?</string>
+    <string name="enterprise_lost_reason_hint">Reason</string>
+    <string name="enterprise_lost_reason_value">Lost: %1$s</string>
+    <string name="enterprise_follow_up">Follow-up</string>
+    <string name="enterprise_follow_up_hour">In 1 hour</string>
+    <string name="enterprise_follow_up_tomorrow">Tomorrow 10 AM</string>
+    <string name="enterprise_follow_up_days">In 3 days</string>
+    <string name="enterprise_follow_up_pick">Pick date and time</string>
+    <string name="enterprise_follow_up_clear">No follow-up</string>
+    <string name="enterprise_add_note">Add note</string>
+    <string name="enterprise_note">Note</string>
+    <string name="enterprise_save_note">Save note</string>
+    <string name="enterprise_saved_stage">Stage saved.</string>
+    <string name="enterprise_saved_follow_up">Follow-up saved.</string>
+    <string name="enterprise_saved_note">Note saved.</string>
+    <string name="enterprise_calls">Calls</string>
+    <string name="enterprise_history">History</string>
+    <string name="enterprise_not_answered">Not answered</string>
+    <string name="enterprise_score">Score %1$d/100</string>
+    <string name="enterprise_call_status">Status: %1$s</string>
+    <string name="enterprise_next_step">Next step: %1$s</string>
+    <string name="enterprise_tips">Tips</string>
+    <string name="enterprise_event_note">Note</string>
+    <string name="enterprise_event_dial">Dialed</string>
+
+    <!-- After a call -->
+    <string name="enterprise_after_call_channel">After-call notes</string>
+    <string name="enterprise_updates_channel">CRM updates</string>
+    <string name="enterprise_after_call_title">How did the call go?</string>
+    <string name="enterprise_answered_question">Answered?</string>
+    <string name="enterprise_yes">Yes</string>
+    <string name="enterprise_no">No</string>
+    <string name="enterprise_choose_explanation">Send to CRM shares the call details and recording with your company. Keep private sends nothing.</string>
+    <string name="enterprise_send_to_crm">Send to CRM</string>
+    <string name="enterprise_keep_private">Keep private</string>
+    <string name="enterprise_save">Save</string>
+    <string name="enterprise_skip">Skip</string>
+
+    <!-- Errors -->
+    <string name="enterprise_error_network">Couldn’t reach the CRM. Check the internet connection and try again.</string>
+    <string name="enterprise_error_generic">The CRM couldn’t do that. Try again.</string>
+    <string name="enterprise_error_waiting">Waiting for the internet or the CRM. QCaller will retry.</string>
+    <string name="enterprise_error_call_log">Allow call log access so QCaller can send calls to the CRM.</string>
+    <string name="enterprise_error_not_in_call_log">A call wasn’t found in the call log, so it wasn’t sent.</string>
+
+    <!-- Transcription -->
+    <string name="transcription_sent_to_crm">This call was sent to your company’s CRM, which transcribes and summarises it. Open the lead in Today to see the summary.</string>
+</resources>

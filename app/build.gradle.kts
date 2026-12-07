@@ -65,8 +65,8 @@ android {
         minSdk = 30
         targetSdk = 37
         // Keep theses two values hard-coded here and update them per version. (To keep F-Droid compatibility since their parser is very basic)
-        versionCode = 53
-        versionName = "0.4.28"
+        versionCode = 54
+        versionName = "0.5.0"
     }
     signingConfigs {
         // Signing config for CI environments.
@@ -167,6 +167,8 @@ aboutLibraries {
 
 dependencies {
     implementation(libs.androidx.work)
+    // Local JVM unit tests only (not in the APK).
+    testImplementation(libs.junit)
     implementation(libs.google.auth)
     implementation(libs.mlkit.card.text)
     implementation(libs.commonmark)

@@ -71,6 +71,12 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kitsumed.shizucallrecorder.R
+import com.kitsumed.shizucallrecorder.enterprise.CrmLead
+import com.kitsumed.shizucallrecorder.enterprise.Enterprise
+import com.kitsumed.shizucallrecorder.enterprise.EnterpriseViewModel
+import com.kitsumed.shizucallrecorder.enterprise.LeadDialog
+import com.kitsumed.shizucallrecorder.enterprise.TodayPane
+import com.kitsumed.shizucallrecorder.enterprise.UnpairedBanner
 import com.kitsumed.shizucallrecorder.ui.screens.RecordingSwitch
 import java.text.DateFormat
 import java.util.Date
@@ -90,6 +96,8 @@ internal fun rememberPermission(permission: String): Pair<Boolean, () -> Unit> {
 }
 
 private enum class PhonePage(val title: Int) {
+    /** QCaller Enterprise call list, shown only while the phone is paired with a CRM. */
+    Today(R.string.enterprise_today),
     Keypad(R.string.phone_keypad), Recents(R.string.phone_recents), Contacts(R.string.phone_contacts)
 }
 
@@ -99,10 +107,16 @@ internal fun PhoneScreen(
     onActionHandled: () -> Unit,
     dialNumber: String?,
     onDialNumberHandled: () -> Unit,
-    onSpeedDialSettings: () -> Unit
+    onSpeedDialSettings: () -> Unit,
+    crmLead: String? = null,
+    onCrmLeadHandled: () -> Unit = {},
+    onCompanySettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val options = remember(context) { PhoneOptions(context) }
+    val enterprise: EnterpriseViewModel = viewModel()
+    val crmAccount by enterprise.account.collectAsStateWithLifecycle()
+    val crmUnpaired by enterprise.unpairedNotice.collectAsStateWithLifecycle()
     val directoryViewModel: ContactsDirectoryViewModel = viewModel()
     val contactsAccess = rememberPermission(Manifest.permission.READ_CONTACTS)
     val callLogAccess = rememberPermission(Manifest.permission.READ_CALL_LOG)
@@ -113,7 +127,18 @@ internal fun PhoneScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { directoryViewModel.refreshIfStale() }
     var number by rememberSaveable { mutableStateOf("") }
     var pendingCall by rememberSaveable { mutableStateOf<String?>(null) }
-    var page by rememberSaveable { mutableStateOf(if (options.showRecentsOnOpen) PhonePage.Recents else PhonePage.Keypad) }
+    val defaultPage = if (options.showRecentsOnOpen) PhonePage.Recents else PhonePage.Keypad
+    var page by rememberSaveable { mutableStateOf(if (Enterprise.isPaired(context)) PhonePage.Today else defaultPage) }
+    var pendingLeadCall by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(crmAccount == null) {
+        if (crmAccount == null && page == PhonePage.Today) page = defaultPage
+    }
+    LaunchedEffect(crmLead, crmAccount != null) {
+        if (crmLead == null || crmAccount == null) return@LaunchedEffect
+        page = PhonePage.Today
+        enterprise.openLead(crmLead)
+        onCrmLeadHandled()
+    }
     val phonePageState = rememberSaveableStateHolder()
     var editRecents by rememberSaveable { mutableStateOf(false) }
     var showContactTools by rememberSaveable { mutableStateOf(false) }
@@ -156,11 +181,34 @@ internal fun PhoneScreen(
             requestCall.launch(Manifest.permission.CALL_PHONE)
         }
     }
+    // A lead's number comes from the CRM only when the call starts; it is never saved or shown.
+    fun callLead(id: String, name: String, masked: String?) {
+        notice = null
+        enterprise.dial(id, name, masked) { number ->
+            if (!context.placePhoneCall(number)) notice = R.string.phone_dial_error
+        }
+    }
+    val requestLeadCall = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val id = pendingLeadCall
+        pendingLeadCall = null
+        val lead = enterprise.today.value.items.firstOrNull { it.id == id } ?: enterprise.lead.value?.detail?.lead?.takeIf { it.id == id }
+        if (granted && lead != null) callLead(lead.id, lead.name, lead.phoneMasked)
+    }
+    fun placeLeadCall(lead: CrmLead) {
+        if (context.hasPermission(Manifest.permission.CALL_PHONE)) callLead(lead.id, lead.name, lead.phoneMasked)
+        else {
+            pendingLeadCall = lead.id
+            requestLeadCall.launch(Manifest.permission.CALL_PHONE)
+        }
+    }
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (crmUnpaired && crmAccount == null) Box(Modifier.padding(horizontal = 20.dp)) {
+                UnpairedBanner(onPair = onCompanySettings, onDismiss = enterprise::dismissUnpairedNotice)
+            }
             Surface(Modifier.padding(horizontal = 20.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainer) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PhonePage.entries.forEach { destination ->
+                    PhonePage.entries.filter { it != PhonePage.Today || crmAccount != null }.forEach { destination ->
                         val active = destination == page
                         Surface(
                             onClick = { page = destination },
@@ -178,6 +226,12 @@ internal fun PhoneScreen(
             }
         phonePageState.SaveableStateProvider(page.name) {
             when (page) {
+                PhonePage.Today -> crmAccount?.let { account ->
+                    Column {
+                        notice?.let { Text(stringResource(it), Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.error) }
+                        TodayPane(enterprise, account, ::placeLeadCall, enterprise::openLead)
+                    }
+                }
                 PhonePage.Keypad -> {
                     val contacts = if (contactsAccess.first) directory?.getOrNull()?.contacts.orEmpty() else emptyList()
                     KeypadPane(number, { number = dialable(it) }, { placeCall(number) }, notice, contacts) { digit ->
@@ -191,6 +245,7 @@ internal fun PhoneScreen(
             }
         }
     }
+    crmAccount?.let { account -> LeadDialog(enterprise, account, ::placeLeadCall) }
 }
 
 private val keypad = listOf(

@@ -57,6 +57,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kitsumed.shizucallrecorder.data.AppPreferences
+import com.kitsumed.shizucallrecorder.enterprise.EnterpriseAfterCall
 import com.kitsumed.shizucallrecorder.phone.PhoneScreen
 import com.kitsumed.shizucallrecorder.phone.CardScanner
 import com.kitsumed.shizucallrecorder.phone.CallNavigationStatus
@@ -116,6 +117,8 @@ internal fun AppNavigationScreen(route: AppRoute? = null, onRouteHandled: () -> 
     val pageState = rememberSaveableStateHolder()
     var dialNumber by rememberSaveable { mutableStateOf<String?>(null) }
     var transcriptId by rememberSaveable { mutableStateOf<String?>(null) }
+    var crmLead by rememberSaveable { mutableStateOf<String?>(null) }
+    var pairLink by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
         // A task saved by an earlier APK can still restore the old bottom-tab destination.
         if (tab == Destination.Recordings) {
@@ -142,11 +145,17 @@ internal fun AppNavigationScreen(route: AppRoute? = null, onRouteHandled: () -> 
                 transcriptId = route.id
             }
             AppRoute.Updates -> Unit
+            is AppRoute.CrmLead -> {
+                tab = Destination.Phone
+                crmLead = route.id
+            }
+            is AppRoute.PairCompany -> pairLink = route.link
         }
         settingsPage = when (route) {
             is AppRoute.Transcript -> ArchiveSettingsPage.Recordings
             AppRoute.Updates -> ArchiveSettingsPage.About
-            is AppRoute.Dial -> null
+            is AppRoute.Dial, is AppRoute.CrmLead -> null
+            is AppRoute.PairCompany -> ArchiveSettingsPage.Company
         }
         returnToRecordings = false
         repeatSetup = false
@@ -247,7 +256,7 @@ internal fun AppNavigationScreen(route: AppRoute? = null, onRouteHandled: () -> 
             Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
                 if (currentSettings != null) pageState.SaveableStateProvider("settings:${currentSettings.name}") {
                     ArchiveSettingsScreen(preferences, status, currentSettings,
-                        transcriptId = transcriptId, onTranscriptOpened = { transcriptId = null },
+                        transcriptId = transcriptId, onTranscriptOpened = { transcriptId = null }, pairLink = pairLink,
                         onNavigate = {
                             returnToRecordings = currentSettings == ArchiveSettingsPage.Recordings && it == ArchiveSettingsPage.Gemini
                             settingsPage = it
@@ -259,7 +268,10 @@ internal fun AppNavigationScreen(route: AppRoute? = null, onRouteHandled: () -> 
                             onActionHandled = { phoneAction = null },
                             dialNumber = dialNumber,
                             onDialNumberHandled = { dialNumber = null },
-                            onSpeedDialSettings = { settingsPage = ArchiveSettingsPage.SpeedDial }
+                            onSpeedDialSettings = { settingsPage = ArchiveSettingsPage.SpeedDial },
+                            crmLead = crmLead,
+                            onCrmLeadHandled = { crmLead = null },
+                            onCompanySettings = { settingsPage = ArchiveSettingsPage.Company }
                         )
                         Destination.Sms -> MessagesHome()
                         Destination.Recordings -> Unit // Migrated from saved task state in the effect above.
@@ -269,5 +281,6 @@ internal fun AppNavigationScreen(route: AppRoute? = null, onRouteHandled: () -> 
             }
         }
         if (scanCard) CardScanner(onClose = { scanCard = false })
+        EnterpriseAfterCall()
     }
 }

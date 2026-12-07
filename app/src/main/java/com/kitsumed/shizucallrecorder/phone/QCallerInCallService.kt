@@ -33,6 +33,7 @@ import com.kitsumed.shizucallrecorder.data.call.CallDirection
 import com.kitsumed.shizucallrecorder.data.call.EnrichedCallData
 import com.kitsumed.shizucallrecorder.data.call.RawCallData
 import com.kitsumed.shizucallrecorder.drive.DriveBackup
+import com.kitsumed.shizucallrecorder.enterprise.Enterprise
 import com.kitsumed.shizucallrecorder.services.RecordingDecisionEngine
 import com.kitsumed.shizucallrecorder.services.recording.RecordingForegroundService
 import com.kitsumed.shizucallrecorder.services.recording.RecordingServiceState
@@ -83,7 +84,9 @@ internal data class PhoneCall(
     val parent: String? = null,
     val canSeparate: Boolean = false,
     val canDisconnectParticipant: Boolean = false,
-    val replies: List<String> = emptyList()
+    val replies: List<String> = emptyList(),
+    /** Set for a CRM lead's number when the rep may only see it masked (QCaller Enterprise). */
+    val maskedNumber: String? = null
 ) {
     val ringing get() = state == Call.STATE_RINGING || state == Call.STATE_SIMULATED_RINGING
     val ongoing get() = state == Call.STATE_ACTIVE || state == Call.STATE_HOLDING
@@ -192,11 +195,16 @@ class QCallerInCallService : InCallService() {
         PhoneCalls.canAddCall.value = canAddCall()
         publish()
         if (call.details.callDirection == Call.Details.DIRECTION_OUTGOING) showCall(id)
+        else if (Enterprise.isPaired(this)) scope.launch {
+            // Shows a CRM lead's name (and masked number) on incoming calls.
+            if (Enterprise.lookupCaller(applicationContext, call.details.handle?.schemeSpecificPart) && id in entries) publish()
+        }
     }
 
     override fun onCallRemoved(call: Call) {
         val id = entries.entries.firstOrNull { it.value === call }?.key ?: return
         call.unregisterCallback(callback)
+        Enterprise.callEnded(applicationContext, call.details)
         stopManualRecording(id)
         entries.remove(id)
         answering.remove(id)
@@ -489,9 +497,11 @@ class QCallerInCallService : InCallService() {
             }
             if (state == Call.STATE_DISCONNECTING) return@mapNotNull null
             val presentationAllowed = details.handlePresentation == android.telecom.TelecomManager.PRESENTATION_ALLOWED
-            val name = details.contactDisplayName ?: details.callerDisplayName
+            val number = details.handle?.takeIf { presentationAllowed }?.schemeSpecificPart?.takeIf(String::isNotBlank)
+            val lead = Enterprise.identity(this, number)
+            val name = lead?.name ?: details.contactDisplayName ?: details.callerDisplayName
             PhoneCall(id, state, name?.takeIf { presentationAllowed && it.isNotBlank() },
-                details.handle?.takeIf { presentationAllowed }?.schemeSpecificPart?.takeIf(String::isNotBlank),
+                number,
                 details.creationTimeMillis, details.connectTimeMillis, details.can(Call.Details.CAPABILITY_HOLD),
                 details.callDirection == Call.Details.DIRECTION_INCOMING,
                 answering = id in answering,
@@ -503,7 +513,8 @@ class QCallerInCallService : InCallService() {
                 canSeparate = details.can(Call.Details.CAPABILITY_SEPARATE_FROM_CONFERENCE),
                 canDisconnectParticipant = details.can(Call.Details.CAPABILITY_DISCONNECT_FROM_CONFERENCE),
                 replies = if (isRinging(state) && details.can(Call.Details.CAPABILITY_RESPOND_VIA_TEXT))
-                    call.cannedTextResponses.orEmpty() else emptyList()
+                    call.cannedTextResponses.orEmpty() else emptyList(),
+                maskedNumber = lead?.masked
             ).also(::trackConnectedCall)
         }
         PhoneCalls.replace(current)
@@ -548,7 +559,7 @@ class QCallerInCallService : InCallService() {
 
     private fun displayCaller(call: PhoneCall): String =
         if (call.conference) getString(R.string.call_conference)
-        else call.name ?: call.number?.let { displayPhoneNumber(it, phoneRegion(this)) } ?: getString(R.string.call_unknown)
+        else call.name ?: call.maskedNumber ?: call.number?.let { displayPhoneNumber(it, phoneRegion(this)) } ?: getString(R.string.call_unknown)
 
     @SuppressLint("WakelockTimeout") // Telecom call/route callbacks release this display-only lock.
     private fun updateProximity() {

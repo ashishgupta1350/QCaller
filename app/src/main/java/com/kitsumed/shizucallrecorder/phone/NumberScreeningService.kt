@@ -11,6 +11,7 @@ import android.telecom.Call
 import android.telecom.CallScreeningService
 import android.telecom.Connection
 import android.telephony.PhoneNumberUtils
+import com.kitsumed.shizucallrecorder.enterprise.Enterprise
 import java.util.concurrent.Executors
 
 internal class NumberBlocklist(private val context: Context) {
@@ -71,7 +72,8 @@ class NumberScreeningService : CallScreeningService() {
                 .setSkipCallLog(false)
                 .setSkipNotification(false)
                 .build()
-            val identity = CallerIdentity(contact?.name, number, risk, spam?.description)
+            val lead = Enterprise.identity(this, number)
+            val identity = CallerIdentity(lead?.name ?: contact?.name, number, risk, spam?.description, lead?.masked)
             val defaultPhone = isDefaultPhoneApp()
             if (defaultPhone && options.callerIdEnabled && !blocked) CallerIdBanner.rememberCaller(identity)
             respondToCall(callDetails, response)

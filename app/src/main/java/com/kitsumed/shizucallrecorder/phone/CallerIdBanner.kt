@@ -43,7 +43,16 @@ internal enum class CallerRisk(@param:StringRes val heading: Int, val flagged: B
     VerificationFailed(R.string.caller_unverified, true)
 }
 
-internal data class CallerIdentity(val name: String?, val number: String?, val risk: CallerRisk, val description: String? = null)
+internal data class CallerIdentity(
+    val name: String?,
+    val number: String?,
+    val risk: CallerRisk,
+    val description: String? = null,
+    /** A CRM lead's masked number, shown instead of [number] (QCaller Enterprise). */
+    val maskedNumber: String? = null
+) {
+    fun shownNumber(context: Context): String? = maskedNumber ?: number?.let { displayPhoneNumber(it, phoneRegion(context)) }
+}
 
 internal val answerCallColor = Color.rgb(20, 108, 65)
 internal val declineCallColor = Color.rgb(179, 38, 30)
@@ -76,7 +85,8 @@ internal object CallerIdBanner {
         val screened = recentCaller?.takeIf { (identity, observed) ->
             call.number != null && identity.number == call.number && SystemClock.elapsedRealtime() - observed < 30_000
         }?.first
-        val caller = CallerIdentity(call.name ?: screened?.name, call.number, screened?.risk ?: CallerRisk.Normal, screened?.description)
+        val caller = CallerIdentity(call.name ?: screened?.name, call.number, screened?.risk ?: CallerRisk.Normal, screened?.description,
+            call.maskedNumber ?: screened?.maskedNumber)
         hideCurrent?.invoke()
         return overlay(app, caller, CallButtons(open, action))
     }
@@ -106,7 +116,7 @@ internal object CallerIdBanner {
             elevation = dp(context, 6).toFloat()
 
             addView(label(context, context.getString(caller.risk.heading), 13f, palette.accent, bold = true))
-            val displayNumber = caller.number?.let { "\u2066${displayPhoneNumber(it, phoneRegion(context))}\u2069" }
+            val displayNumber = caller.shownNumber(context)?.let { "\u2066$it\u2069" }
             addView(label(context, caller.name ?: displayNumber ?: context.getString(R.string.sms_unknown_sender),
                 20f, palette.foreground, bold = true))
             val subtitle = listOfNotNull(if (caller.name != null) displayNumber else null, caller.description)
@@ -241,7 +251,7 @@ internal object CallerIdBanner {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         } else null
         val heading = context.getString(caller.risk.heading)
-        val detail = listOfNotNull(caller.name, caller.number?.let { displayPhoneNumber(it, phoneRegion(context)) },
+        val detail = listOfNotNull(caller.name, caller.shownNumber(context),
             caller.description).joinToString(" · ")
         val public = NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_audio_file)
             .setContentTitle(context.getString(R.string.caller_id)).build()

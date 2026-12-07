@@ -48,7 +48,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.kitsumed.shizucallrecorder.R
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kitsumed.shizucallrecorder.data.AppPreferences
+import com.kitsumed.shizucallrecorder.enterprise.EnterpriseSession
 import com.kitsumed.shizucallrecorder.phone.EdgeColor
 import com.kitsumed.shizucallrecorder.phone.IncomingEdgeLighting
 import com.kitsumed.shizucallrecorder.phone.PhoneOptions
@@ -68,7 +70,15 @@ internal fun SettingsOverview(
         defaultPhone = context.isDefaultPhoneApp()
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { defaultPhone = context.isDefaultPhoneApp() }
+    val company by remember(context) { EnterpriseSession.get(context).account }.collectAsStateWithLifecycle()
     SettingsList {
+        PreferenceGroup {
+            val paired = company
+            SettingsLink(stringResource(R.string.enterprise_company_title),
+                if (paired != null) stringResource(R.string.enterprise_company_summary_paired,
+                    paired.settings?.companyName ?: paired.server.substringAfter("://"))
+                else stringResource(R.string.enterprise_company_summary)) { onNavigate(ArchiveSettingsPage.Company) }
+        }
         PreferenceGroup {
             if (roles?.isRoleAvailable(RoleManager.ROLE_DIALER) == true) {
                 SettingsLink(R.string.settings_default_phone,

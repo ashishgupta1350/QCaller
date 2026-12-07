@@ -8,6 +8,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.kitsumed.shizucallrecorder.data.AppPreferences
+import com.kitsumed.shizucallrecorder.enterprise.Enterprise
 import com.kitsumed.shizucallrecorder.system.storage.SavedRecording
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +25,7 @@ internal data class TranscriptDialogState(val recording: SavedRecording, val pha
 internal sealed interface TranscriptPhase {
     data object Loading : TranscriptPhase
     data object NeedsKey : TranscriptPhase
+    data object SentToCrm : TranscriptPhase
     data class Confirm(val gemini: Boolean, val groq: Boolean) : TranscriptPhase
     data class Working(
         val part: Int = 0,
@@ -150,6 +152,9 @@ class RecordingTranscriptsViewModel(application: Application) : AndroidViewModel
             } else if (finished?.state == WorkInfo.State.FAILED) {
                 TranscriptPhase.Failed(finished.outputData.getString(TranscriptionWorker.ERROR).toTranscriptionError()
                     ?: TranscriptionError.Provider)
+            } else if (Enterprise.isSentToCrm(getApplication<Application>(), request.recording.uri)) {
+                // QCaller Enterprise transcribes calls sent to the CRM on the server.
+                TranscriptPhase.SentToCrm
             } else {
                 val configured = keys.read()
                 val gemini = configured.gemini.isNotEmpty()

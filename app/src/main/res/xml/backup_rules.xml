@@ -20,6 +20,11 @@
     <exclude domain="database" path="drive_backup.db" />
     <exclude domain="database" path="drive_backup.db-wal" />
     <exclude domain="database" path="drive_backup.db-shm" />
+    <exclude domain="database" path="enterprise.db" />
+    <exclude domain="database" path="enterprise.db-wal" />
+    <exclude domain="database" path="enterprise.db-shm" />
+    <exclude domain="database" path="enterprise.db-journal" />
+    <exclude domain="sharedpref" path="enterprise.xml" />
     <!--
    <include domain="sharedpref" path="."/>
    <exclude domain="sharedpref" path="device.xml"/>

@@ -16,6 +16,7 @@ import android.telecom.TelecomManager
 import androidx.annotation.RequiresApi
 import com.kitsumed.shizucallrecorder.data.AppPreferences
 import com.kitsumed.shizucallrecorder.drive.DriveBackup
+import com.kitsumed.shizucallrecorder.enterprise.Enterprise
 import com.kitsumed.shizucallrecorder.data.call.CallDirection
 import com.kitsumed.shizucallrecorder.data.call.RawCallData
 import com.kitsumed.shizucallrecorder.services.RecordingDecisionEngine
@@ -108,6 +109,8 @@ class InCallService : InCallService() {
             AppLogger.i( "Primary call session disconnected. Releasing callbacks. Ending recording.")
             releasePrimaryTrackedCall()
             DriveBackup.scanAfterCall(applicationContext)
+            // Same after-call flow when another app is the phone app (duplicates are ignored by call start time).
+            Enterprise.callEnded(applicationContext, call.details)
         } else {
             AppLogger.d( "Received onCallRemoved for non-primary call. Ignoring.")
         }
