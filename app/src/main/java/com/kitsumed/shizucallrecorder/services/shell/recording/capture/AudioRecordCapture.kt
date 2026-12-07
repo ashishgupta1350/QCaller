@@ -44,8 +44,11 @@ import java.nio.ByteBuffer
 class AudioRecordCapture(override val plan: CapturePlan.AudioRecord) : IAudioCapture<CapturePlan.AudioRecord> {
     private var recorder: AudioRecord? = null
 
+    /** True when running inside QCaller's own app process (built-in recorder) instead of the privileged shell process. */
+    private val inAppProcess = android.os.Process.myUid().let { it != android.os.Process.SHELL_UID && it != android.os.Process.ROOT_UID }
+
     override fun start() {
-        if (Build.VERSION.SDK_INT == Build.VERSION_CODES.R) {
+        if (Build.VERSION.SDK_INT == Build.VERSION_CODES.R && !inAppProcess) {
             // Android 11 strictly enforces that the capturing UID has a visible foreground UI.
             // Launching a pre-existing shell system activity tricks the OS into granting foreground status.
             startWorkaroundAndroid11()
@@ -142,7 +145,7 @@ class AudioRecordCapture(override val plan: CapturePlan.AudioRecord) : IAudioCap
     private fun createAudioRecord(audioSource: Int): AudioRecord {
         val builder = AudioRecord.Builder()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !inAppProcess) {
             // On older APIs, ShellWorkarounds.fillAppInfo() must be called beforehand
             builder.setContext(FakeContext.get())
         }

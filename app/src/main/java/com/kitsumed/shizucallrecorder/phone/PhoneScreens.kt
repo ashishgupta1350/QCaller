@@ -228,6 +228,8 @@ private fun DialPad(
     suggestions: List<ContactNumber>,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val region = remember(context) { phoneRegion(context) }
     val colors = MaterialTheme.colorScheme
     val digitColor = colors.inverseOnSurface
     val accent = colors.inversePrimary
@@ -297,7 +299,7 @@ private fun DialPad(
                                 Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.Center) {
                                     Text(contact.name, style = MaterialTheme.typography.labelLarge,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(contact.number, style = MaterialTheme.typography.labelSmall,
+                                    Text(displayPhoneNumber(contact.number, region), style = MaterialTheme.typography.labelSmall,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }

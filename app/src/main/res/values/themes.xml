@@ -11,4 +11,9 @@
     <!--<style name="Theme.Shizucallrecorder" parent="android:Theme.Material.Light.NoActionBar" />  OLD, FOR ComponentActivity -->
     <!-- Use AppCompat for better compatibility with older Android versions and to support features like Selecting the language. -->
     <style name="Theme.Shizucallrecorder" parent="Theme.AppCompat.NoActionBar" />
+    <style name="Theme.QCaller.LiveCall" parent="Theme.Shizucallrecorder">
+        <item name="android:windowBackground">#0D1320</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
 </resources>

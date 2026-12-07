@@ -6,6 +6,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
@@ -28,9 +29,10 @@ internal class CallTranscriber(private val context: Context) {
         try {
             val duration = TranscriptionAudio.durationMillis(context, recording)
             val groqOnly = keys.gemini.isEmpty()
-            val maxSeconds = if (groqOnly) FALLBACK_SECONDS else FLASH_SECONDS
+            // Gemini Transcribe's free tier allows 10,000 audio tokens (about 6.6 minutes) per minute,
+            // so longer calls are sent as five-minute pieces.
+            val maxSeconds = if (groqOnly) FALLBACK_SECONDS else CHUNK_SECONDS
             val parts = TranscriptionAudio.prepare(context, recording, directory, duration, maxSeconds, groqOnly)
-            val routes = GeminiAudioModel.entries.associateWith { GeminiKeyRotation(keys.gemini) }
             val store = TranscriptStore(context)
             val output = parts.flatMapIndexed { index, part ->
                 ensureActive()
@@ -44,25 +46,17 @@ internal class CallTranscriber(private val context: Context) {
                     listOf(groq.transcribePart(part, keys.groq ?: throw TranscriptionException(TranscriptionError.Key)))
                 } else {
                     report(TranscriptionStage.Gemini)
-                    val model = if (duration in 1..TRANSCRIBE_SECONDS * 1000L)
-                        GeminiAudioModel.Transcribe else GeminiAudioModel.Flash
-                    val primary = if (store.readPart(recording, "$partId.lite.0") == null) {
-                        attempt {
-                            routes.getValue(model).useKey { gemini.transcribePart(part, it, model) }
-                        } ?: if (model == GeminiAudioModel.Transcribe) attempt {
-                            routes.getValue(GeminiAudioModel.Flash).useKey {
-                                gemini.transcribePart(part, it, GeminiAudioModel.Flash)
-                            }
-                        } else null
+                    // Start each piece on a different key so two accounts share the per-minute limit.
+                    val pieceKeys = keys.gemini.indices.map { keys.gemini[(it + index) % keys.gemini.size] }
+                    val liteId = "$partId.lite"
+                    val primary = if (store.readPart(recording, liteId) == null) {
+                        attempt { transcribeWaitingForQuota(part, pieceKeys) }
                     } else null
-                    if (primary != null) listOf(primary) else {
-                        splitIfNeeded(part, directory, FALLBACK_SECONDS).mapIndexed { subIndex, chunk ->
-                            val subId = "$partId.lite.$subIndex"
-                            store.readPart(recording, subId) ?: transcribeFallback(
-                                chunk, directory, routes.getValue(GeminiAudioModel.FlashLite), keys.groq, ::report
-                            ).joinToString("\n\n").also { store.savePart(recording, subId, it) }
-                        }
-                    }
+                    if (primary != null) listOf(primary) else listOf(
+                        store.readPart(recording, liteId) ?: transcribeFallback(
+                            part, directory, GeminiKeyRotation(pieceKeys), keys.groq, ::report
+                        ).joinToString("\n\n").also { store.savePart(recording, liteId, it) }
+                    )
                 }
                 store.savePart(recording, partId, result.joinToString("\n\n"))
                 result
@@ -89,8 +83,8 @@ internal class CallTranscriber(private val context: Context) {
         try {
             return listOf(rotation.useKey { gemini.transcribePart(part, it, GeminiAudioModel.FlashLite) })
         } catch (error: TranscriptionException) {
-            if (error.error == TranscriptionError.Incomplete && part.durationMillis > TRANSCRIBE_SECONDS * 1000L) {
-                return splitIfNeeded(part, directory, TRANSCRIBE_SECONDS).flatMap {
+            if (error.error == TranscriptionError.Incomplete && part.durationMillis > HALF_CHUNK_SECONDS * 1000L) {
+                return splitIfNeeded(part, directory, HALF_CHUNK_SECONDS).flatMap {
                     transcribeFallback(it, directory, rotation, groqKey, report)
                 }
             }
@@ -108,6 +102,23 @@ internal class CallTranscriber(private val context: Context) {
         if (part.durationMillis <= maxSeconds * 1000L) listOf(part)
         else TranscriptionAudio.split(context, part, directory, maxSeconds)
 
+    /**
+     * Gemini Transcribe on every key. When all keys are over their per-minute limit, wait for the
+     * window to reset (at most twice) before giving up and letting the caller fall back.
+     */
+    private suspend fun transcribeWaitingForQuota(part: TranscriptionAudioPart, keys: List<String>): String {
+        var waits = 0
+        while (true) {
+            try {
+                return GeminiKeyRotation(keys).useKey { gemini.transcribePart(part, it, GeminiAudioModel.Transcribe) }
+            } catch (error: TranscriptionException) {
+                if (error.error != TranscriptionError.Quota || waits >= MAX_QUOTA_WAITS) throw error
+                waits++
+                delay((error.retryAfterSeconds ?: QUOTA_WAIT_SECONDS).coerceIn(5, 60) * 1000)
+            }
+        }
+    }
+
     private suspend fun attempt(call: suspend () -> String): String? =
         try {
             call()
@@ -117,9 +128,11 @@ internal class CallTranscriber(private val context: Context) {
         }
 
     private companion object {
-        const val TRANSCRIBE_SECONDS = 6 * 60
-        const val FLASH_SECONDS = 40 * 60
+        const val CHUNK_SECONDS = 5 * 60
+        const val HALF_CHUNK_SECONDS = CHUNK_SECONDS / 2
         const val FALLBACK_SECONDS = 12 * 60
+        const val MAX_QUOTA_WAITS = 2
+        const val QUOTA_WAIT_SECONDS = 30L
         val FALLBACK_ERRORS = setOf(
             TranscriptionError.Key, TranscriptionError.Quota, TranscriptionError.Network, TranscriptionError.Timeout,
             TranscriptionError.Provider, TranscriptionError.AudioTooLarge, TranscriptionError.Incomplete

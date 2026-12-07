@@ -28,7 +28,18 @@ class CallDetectionOrchestrator(private val context: Context) {
      * Synchronizes manifest components with the preferred user settings and hardware API restrictions.
      */
     fun syncComponents() {
-        val activeMode = prefs.getCallDetectionMode()
+        var activeMode = prefs.getCallDetectionMode()
+        // InCallService detection needs the MANAGE_ONGOING_CALLS app-op, which only Shizuku/ADB can grant.
+        // Without it Telecom never binds that service and calls go unnoticed, so fall back to PhoneState
+        // (ordinary READ_PHONE_STATE + READ_CALL_LOG permissions) whenever that one is usable.
+        if (activeMode != CallDetectionMode.PhoneState &&
+            !activeMode.requiredPermissions.all { it.isGranted(appContext) } &&
+            CallDetectionMode.PhoneState.requiredPermissions.all { it.isGranted(appContext) }
+        ) {
+            AppLogger.w("${activeMode.name} detection is missing its permission; switching to PhoneState detection.")
+            prefs.setCallDetectionMode(CallDetectionMode.PhoneState)
+            activeMode = CallDetectionMode.PhoneState
+        }
         AppLogger.i( "Synchronizing components. Active mode chosen: ${activeMode.name}")
 
         CallDetectionMode.entries.forEach { mode ->

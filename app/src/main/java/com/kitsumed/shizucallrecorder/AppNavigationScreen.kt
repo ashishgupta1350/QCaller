@@ -122,6 +122,13 @@ internal fun AppNavigationScreen(route: AppRoute? = null, onRouteHandled: () -> 
             tab = Destination.Phone
             settingsPage = ArchiveSettingsPage.Recordings
         }
+        // Users who finished setup before the built-in recorder existed never saw its microphone and
+        // recording-switch steps. Show the recording setup once on launch so recording starts working.
+        if (setupFinished && !status.recorderReady && !preferences.isBuiltInRecorderPrompted()) {
+            preferences.setBuiltInRecorderPrompted()
+            settingsPage = ArchiveSettingsPage.Recording
+            repeatSetup = true
+        }
     }
     LaunchedEffect(route, setupFinished) {
         if (!setupFinished || route == null) return@LaunchedEffect
@@ -148,10 +155,12 @@ internal fun AppNavigationScreen(route: AppRoute? = null, onRouteHandled: () -> 
 
     ShizuCallRecorderTheme(darkTheme = dark, dynamicColor = theme.second) {
         if (!setupFinished || repeatSetup) {
-            FirstSetupScreen(preferences, status, recorder::refresh) {
+            val recordingSetup = repeatSetup && settingsPage == ArchiveSettingsPage.Recording &&
+                status.disclaimerAccepted
+            FirstSetupScreen(preferences, status, recorder::refresh, recordingOnly = recordingSetup) {
                 setupFinished = true
                 repeatSetup = false
-                settingsPage = null
+                settingsPage = if (recordingSetup) ArchiveSettingsPage.Recording else null
                 recorder.refresh()
             }
             return@ShizuCallRecorderTheme
@@ -237,7 +246,7 @@ internal fun AppNavigationScreen(route: AppRoute? = null, onRouteHandled: () -> 
         ) { insets ->
             Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
                 if (currentSettings != null) pageState.SaveableStateProvider("settings:${currentSettings.name}") {
-                    ArchiveSettingsScreen(preferences, status.isComplete(), currentSettings,
+                    ArchiveSettingsScreen(preferences, status, currentSettings,
                         transcriptId = transcriptId, onTranscriptOpened = { transcriptId = null },
                         onNavigate = {
                             returnToRecordings = currentSettings == ArchiveSettingsPage.Recordings && it == ArchiveSettingsPage.Gemini

@@ -13,6 +13,7 @@ import android.content.Context
 import com.kitsumed.shizucallrecorder.data.AppPreferences
 import com.kitsumed.shizucallrecorder.integrations.shizuku.ShizukuConnectionManager
 import com.kitsumed.shizucallrecorder.services.callDetection.CallDetectionMode
+import com.kitsumed.shizucallrecorder.services.recording.CallRecordingAccessibilityService
 import com.kitsumed.shizucallrecorder.system.permissions.AppPermission
 import com.kitsumed.shizucallrecorder.system.permissions.PermissionChecks
 import com.kitsumed.shizucallrecorder.system.storage.RecordingStorage
@@ -48,13 +49,23 @@ object OnboardingStatus {
         val shizukuPermissionGranted: Boolean,
         val callDetectionMode: CallDetectionMode,
         val callDetectionModeGrantedPermissions: Set<AppPermission>,
-        val audioCaptureAvailable: Boolean = true
+        val audioCaptureAvailable: Boolean = true,
+        val microphoneGranted: Boolean = false,
+        val recordingSwitchEnabled: Boolean = false
     ) {
+        /**
+         * True when either recorder can hear calls: the built-in one (microphone + QCaller's accessibility
+         * switch, without which Android records silence during calls) or the Shizuku fallback.
+         */
+        val recorderReady: Boolean
+            get() = (microphoneGranted && recordingSwitchEnabled) ||
+                (shizukuRunning && shizukuPermissionGranted && audioCaptureAvailable)
+
         /**
          * Returns true only when every prerequisite is satisfied, including the disclaimer.
          */
         fun isComplete(): Boolean {
-            return disclaimerAccepted && storageSelected && shizukuRunning && shizukuPermissionGranted && audioCaptureAvailable &&
+            return disclaimerAccepted && storageSelected && recorderReady &&
                 callDetectionModeGrantedPermissions.containsAll(callDetectionMode.requiredPermissions)
         }
     }
@@ -70,6 +81,9 @@ object OnboardingStatus {
         val currentCallDetectionMode = preferences.getCallDetectionMode()
         val shizukuAvailable = ShizukuConnectionManager.isAvailable()
         val shizukuAllowed = ShizukuConnectionManager.hasPermission(context)
+        val managedRecorderConfigured = preferences.isShizukuAutoManageEnabled() &&
+            preferences.getShizukuAuthKey().isNotBlank() &&
+            ShizukuConnectionManager.getPackageName(context) != null
 
         // Make a list of all permissions required by the current call detection mode that have been granted.
         val currentModeDynamicallyGrantedList = currentCallDetectionMode.requiredPermissions.filterTo(mutableSetOf()) {
@@ -82,15 +96,16 @@ object OnboardingStatus {
             contactsGranted          = PermissionChecks.hasContactsPermission(context),
             batteryExempted          = PermissionChecks.hasBatteryExemption(context),
             storageSelected          = RecordingStorage.prepare(context),
-            // Special check here, if the auto-manage option was enabled, users already passed this check, and we can assume app will be able to start/stop Shizuku as needed.
-            shizukuRunning           = shizukuAvailable || preferences.isShizukuAutoManageEnabled(),
+            shizukuRunning           = shizukuAvailable || managedRecorderConfigured,
             // We provide the context to use the Android Permission system as a fallback. Since if isShizukuAutoManageEnabled is enabled, we can assume the
             // shizuku server may not be running at the moment.
             shizukuPermissionGranted = shizukuAllowed,
             callDetectionMode = currentCallDetectionMode,
             callDetectionModeGrantedPermissions = currentModeDynamicallyGrantedList,
             audioCaptureAvailable = !shizukuAvailable || !shizukuAllowed ||
-                ShizukuConnectionManager.checkServerPermission(Manifest.permission.CAPTURE_AUDIO_OUTPUT)
+                ShizukuConnectionManager.checkServerPermission(Manifest.permission.CAPTURE_AUDIO_OUTPUT),
+            microphoneGranted = PermissionChecks.hasMicrophonePermission(context),
+            recordingSwitchEnabled = CallRecordingAccessibilityService.isEnabled(context)
         )
     }
 }

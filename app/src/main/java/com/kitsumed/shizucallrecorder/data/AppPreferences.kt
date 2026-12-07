@@ -74,7 +74,8 @@ class AppPreferences(context: Context) {
         val AUDIO_BITRATE = RecordingCodec.OPUS.defaultBitRate
 
         // --- File Naming ---
-        const val FILE_NAME_TEMPLATE = "{date}_{direction}_{phone_number}"
+        // Matches the phone's own recorder: "Papa-2612062220" / "+9198...-2612071349", then direction.
+        const val FILE_NAME_TEMPLATE = "{caller}-{date:short}_{direction}"
 
         // --- UI & Appearance ---
         val THEME_MODE = ThemeMode.SYSTEM
@@ -135,7 +136,9 @@ class AppPreferences(context: Context) {
         SHIZUKU_KEEP_ALIVE("shizuku_keep_alive"),
         SHIZUKU_AUTH_KEY("shizuku_auth_key"),
         CALL_DETECTION_MODE("call_detection_mode"),
-        RECORD_THIRD_PARTY_CALLS("record_third_party_calls");
+        RECORD_THIRD_PARTY_CALLS("record_third_party_calls"),
+        IN_APP_AUDIO_SOURCE("in_app_audio_source"),
+        BUILT_IN_RECORDER_PROMPTED("built_in_recorder_prompted");
     }
 
     // -------- Nested enums
@@ -196,6 +199,10 @@ class AppPreferences(context: Context) {
     fun isFirstSetupFinished() = getBoolean(Key.FIRST_SETUP_FINISHED, false)
 
     fun finishFirstSetup() = setBoolean(Key.FIRST_SETUP_FINISHED, true)
+
+    /** Whether existing users were already shown the built-in recorder setup once. */
+    fun isBuiltInRecorderPrompted() = getBoolean(Key.BUILT_IN_RECORDER_PROMPTED, false)
+    fun setBuiltInRecorderPrompted() = setBoolean(Key.BUILT_IN_RECORDER_PROMPTED, true)
 
     // -------- Helpers to simplify reading/writing
 
@@ -391,6 +398,13 @@ class AppPreferences(context: Context) {
     // -------- Audio Quality --------
 
     /** Gets the configured audio source. */
+    /**
+     * [android.media.MediaRecorder.AudioSource] used by the built-in (no Shizuku) recorder.
+     * Only microphone sources work there; defaults to VOICE_RECOGNITION (raw mic, no echo cancelling,
+     * so the caller's voice leaking from the earpiece is kept).
+     */
+    fun getInAppAudioSource() = getInt(Key.IN_APP_AUDIO_SOURCE, android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION)
+
     fun getAudioSource(): RecordingSource {
         val audioSourceKey = getString(Key.AUDIO_SOURCE) ?: DefaultsValue.AUDIO_SOURCE.key
         return RecordingSource.fromKey(audioSourceKey) ?: DefaultsValue.AUDIO_SOURCE

@@ -178,6 +178,10 @@ class ShellRecordingEngine {
         var consecutivePrimaryZeroReads = 0L
         var consecutiveSecondaryZeroReads = 0L
         var droppedFrames = 0L
+        // Diagnostics: periodically log the loudest sample so silenced captures show up in logcat.
+        val levelLogEvery = (5_000L / AudioConfig.BLOCK_DURATION_MS).coerceAtLeast(1L)
+        var levelBlocks = 0L
+        var levelPeak = 0
 
         try {
             while (recordingActive.get()) {
@@ -204,6 +208,12 @@ class ShellRecordingEngine {
                 if (primaryRead > 0) {
                     pBuffer.limit(primaryRead)
                     pBuffer.position(0)
+                    levelBlocks++
+                    levelPeak = maxOf(levelPeak, peakOf(pBuffer, primaryRead))
+                    if (levelBlocks % levelLogEvery == 0L) {
+                        AppLogger.i("Capture level: peak=$levelPeak/32767 over last ${levelLogEvery * AudioConfig.BLOCK_DURATION_MS} ms, silencedByAndroid=${primary.isCaptureSilenced()}")
+                        levelPeak = 0
+                    }
                 }
 
                 // [Secondary capture]
@@ -314,6 +324,18 @@ class ShellRecordingEngine {
             reportFailure(RecordingFailure.CAPTURE_READ_FAILED)
             stop()
         }
+    }
+
+    /** Largest absolute 16-bit PCM sample in the first [bytes] of [buffer]; does not move the buffer position. */
+    private fun peakOf(buffer: ByteBuffer, bytes: Int): Int {
+        var peak = 0
+        var i = 0
+        while (i + 1 < bytes) {
+            val sample = kotlin.math.abs(buffer.getShort(i).toInt())
+            if (sample > peak) peak = sample
+            i += 2
+        }
+        return peak
     }
 
     fun pause() {

@@ -36,6 +36,8 @@ object RecordingFileNameFormatter {
      * @param supportedModes The set of CallDetectionModes in which this placeholder can be used/may be expected to work.
      */
     enum class FileNamePlaceholder(val tag: String, @param:StringRes val descriptionResId: Int, val supportedModes: Set<CallDetectionMode>)  {
+        CALLER("{caller}", R.string.placeholder_caller_desc, setOf(CallDetectionMode.PhoneState, CallDetectionMode.InCallService)),
+        DATE_SHORT("{date:short}", R.string.placeholder_date_short_desc, setOf(CallDetectionMode.PhoneState, CallDetectionMode.InCallService)),
         DATE("{date}", R.string.placeholder_date_desc, setOf(CallDetectionMode.PhoneState, CallDetectionMode.InCallService)),
         DATE_YEAR("{date:year}", R.string.placeholder_date_year_desc, setOf(CallDetectionMode.PhoneState, CallDetectionMode.InCallService)),
         DATE_MONTH("{date:month}", R.string.placeholder_date_month_desc, setOf(CallDetectionMode.PhoneState, CallDetectionMode.InCallService)),
@@ -77,6 +79,8 @@ object RecordingFileNameFormatter {
         val dateHoursStr = SimpleDateFormat("HH", Locale.CANADA).format(now)
         val dateMinutesStr = SimpleDateFormat("mm", Locale.CANADA).format(now)
         val dateSecondsStr = SimpleDateFormat("ss", Locale.CANADA).format(now)
+        // Same compact stamp the OnePlus/OPPO recorder uses, e.g. 2612062220 = 2026-12-06 22:20.
+        val dateShortStr = SimpleDateFormat("yyMMddHHmm", Locale.CANADA).format(now)
 
         val directionStr = when (metadata.direction) {
             CallDirection.INCOMING -> "in"
@@ -90,6 +94,9 @@ object RecordingFileNameFormatter {
             callerNameStr = sanitizeFileNamePart(metadata.callerName ?: "")
         }
 
+        // {caller}: saved contact name when there is one, otherwise the phone number ("Unknown" if withheld).
+        val callerStr = sanitizeFileNamePart(metadata.callerName.orEmpty()).ifBlank { phoneStr }.ifBlank { "Unknown" }
+
         val crossCountryStr = metadata.isCrossCountry.toString()
 
         val packageName = if (metadata.packageName.isNullOrBlank())
@@ -101,6 +108,8 @@ object RecordingFileNameFormatter {
         }
 
         val baseName = template
+            .replace(FileNamePlaceholder.CALLER.tag, callerStr)
+            .replace(FileNamePlaceholder.DATE_SHORT.tag, dateShortStr)
             .replace(FileNamePlaceholder.DATE_YEAR.tag, dateYearStr)
             .replace(FileNamePlaceholder.DATE_MONTH.tag, dateMonthStr)
             .replace(FileNamePlaceholder.DATE_DAY.tag, dateDayStr)

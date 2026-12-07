@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,18 +37,24 @@ import kotlinx.coroutines.delay
 internal fun CallNavigationStatus(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val calls by PhoneCalls.calls.collectAsStateWithLifecycle()
-    val endedUntil by CallEndedNotice.visibleUntil.collectAsStateWithLifecycle()
-    val active = calls.firstOrNull { it.state == Call.STATE_ACTIVE } ?: calls.firstOrNull(PhoneCall::ongoing)
+    val ended by CallEndedNotice.visibleNotice.collectAsStateWithLifecycle()
+    val active = calls.firstOrNull { it.parent == null && it.state == Call.STATE_ACTIVE }
+        ?: calls.firstOrNull { it.parent == null && it.ongoing }
     if (active != null) {
         ActiveCallStatus(active, modifier, onOpen = { PhoneCalls.open(active.id) })
-    } else endedUntil?.let { until ->
+    } else ended?.let { notice ->
         Surface(modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.surfaceContainerHigh) {
             Row(Modifier.padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(Icons.Filled.CallEnd, contentDescription = null)
-                Text(stringResource(R.string.call_ended), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                IconButton(onClick = { CallEndedNotice.dismiss(context, until) }) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.call_ended), style = MaterialTheme.typography.titleSmall)
+                    Text(notice.call.caller, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                Text(notice.call.durationText, style = MaterialTheme.typography.labelLarge)
+                IconButton(onClick = { CallEndedNotice.dismiss(context, notice.until) }) {
                     Icon(Icons.Outlined.Close, stringResource(R.string.call_dismiss_ended))
                 }
             }
@@ -57,6 +64,8 @@ internal fun CallNavigationStatus(modifier: Modifier = Modifier) {
 
 @Composable
 internal fun ActiveCallStatus(call: PhoneCall, modifier: Modifier = Modifier, onOpen: (() -> Unit)? = null) {
+    val context = LocalContext.current
+    val region = remember(context) { phoneRegion(context) }
     val shape = MaterialTheme.shapes.large
     val base = modifier.fillMaxWidth()
     val elapsed by produceState(0L, call.connected) {
@@ -73,7 +82,8 @@ internal fun ActiveCallStatus(call: PhoneCall, modifier: Modifier = Modifier, on
             Column(Modifier.weight(1f)) {
                 Text(stringResource(if (call.state == Call.STATE_HOLDING) R.string.call_held else R.string.call_ongoing),
                     style = MaterialTheme.typography.titleSmall)
-                val identity = call.name ?: call.number ?: stringResource(R.string.call_unknown)
+                val identity = if (call.conference) stringResource(R.string.call_conference)
+                    else call.name ?: call.number?.let { displayPhoneNumber(it, region) } ?: stringResource(R.string.call_unknown)
                 Text(identity, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
             }
             if (call.connected > 0) Text(DateUtils.formatElapsedTime(elapsed), style = MaterialTheme.typography.labelLarge)

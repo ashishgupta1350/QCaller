@@ -10,8 +10,8 @@ import org.json.JSONObject
 
 internal enum class GeminiAudioModel(val id: String) {
     Transcribe("models/gemini-3.5-transcribe"),
-    Flash("gemini-3.6-flash"),
-    FlashLite("gemini-3.5-flash-lite")
+    // Benchmarked 2026-12-07 on Hindi/Hinglish calls: 4-8 s per 2.5-minute call, Devanagari output.
+    FlashLite("gemini-3.1-flash-lite")
 }
 
 internal class GeminiTranscriber {
@@ -90,7 +90,7 @@ internal class GeminiTranscriber {
                 .put("input", input)
                 .put("generation_config", config)
                 .put("store", false)
-            return interactionText(payload, key, model.id)
+            return interactionText(payload, key, model.id, audioTimeout(part.durationMillis))
         } finally {
             uploadedName?.let { name ->
                 withContext(NonCancellable) {
@@ -100,8 +100,15 @@ internal class GeminiTranscriber {
         }
     }
 
-    private suspend fun interactionText(payload: JSONObject, key: String, model: String): String {
-        val response = request("$BASE/v1beta/interactions", key, "POST", operation = "$model audio", send = {
+    /**
+     * Transcribe answers a 2.5-minute call in about 5 s, so a request that runs far longer has stalled
+     * (a 15 s clip once took 70 s and came back "incomplete"). 30 s plus a quarter of the audio length.
+     */
+    private fun audioTimeout(durationMillis: Long): Int =
+        (30_000L + durationMillis / 4).coerceIn(30_000L, 180_000L).toInt()
+
+    private suspend fun interactionText(payload: JSONObject, key: String, model: String, timeout: Int): String {
+        val response = request("$BASE/v1beta/interactions", key, "POST", timeout = timeout, operation = "$model audio", send = {
             writeJson(it, payload)
         }, receive = ::readTranscriptionJson)
         return responseText(response)

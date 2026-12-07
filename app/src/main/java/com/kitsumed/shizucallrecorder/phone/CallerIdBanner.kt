@@ -87,7 +87,11 @@ internal object CallerIdBanner {
     private data class CallButtons(val open: () -> Unit, val action: (CallAction) -> Unit)
 
     private fun overlay(context: Context, caller: CallerIdentity, buttons: CallButtons? = null): (() -> Unit)? {
-        val palette = palette(caller.risk)
+        val palette = if (buttons == null) palette(caller.risk) else if (caller.risk.flagged) {
+            Palette(Color.rgb(60, 34, 45), Color.rgb(255, 242, 245), Color.rgb(255, 174, 188))
+        } else {
+            Palette(Color.rgb(29, 44, 64), Color.rgb(243, 246, 252), Color.rgb(174, 206, 241))
+        }
         val canOpen = buttons != null ||
             (caller.risk != CallerRisk.Blocked && context.hasPermission(Manifest.permission.READ_PHONE_STATE))
         val body = LinearLayout(context).apply {
@@ -96,13 +100,13 @@ internal object CallerIdBanner {
             setPadding(dp(context, 18), dp(context, 12), dp(context, 18), dp(context, 12))
             background = GradientDrawable().apply {
                 setColor(palette.background)
-                cornerRadius = dp(context, 18).toFloat()
-                setStroke(dp(context, 2), palette.accent)
+                cornerRadius = dp(context, if (buttons == null) 18 else 22).toFloat()
+                if (buttons == null) setStroke(dp(context, 2), palette.accent)
             }
             elevation = dp(context, 6).toFloat()
 
             addView(label(context, context.getString(caller.risk.heading), 13f, palette.accent, bold = true))
-            val displayNumber = caller.number?.let { "\u2066$it\u2069" }
+            val displayNumber = caller.number?.let { "\u2066${displayPhoneNumber(it, phoneRegion(context))}\u2069" }
             addView(label(context, caller.name ?: displayNumber ?: context.getString(R.string.sms_unknown_sender),
                 20f, palette.foreground, bold = true))
             val subtitle = listOfNotNull(if (caller.name != null) displayNumber else null, caller.description)
@@ -159,7 +163,7 @@ internal object CallerIdBanner {
         return dismiss
     }
 
-    fun showEnded(context: Context, close: () -> Unit): (() -> Unit)? {
+    fun showEnded(context: Context, call: EndedCall, close: () -> Unit): (() -> Unit)? {
         if (!canShowOverlay(context)) return null
         val ink = Color.rgb(31, 40, 36)
         val title = context.getString(R.string.call_ended)
@@ -172,11 +176,17 @@ internal object CallerIdBanner {
                 cornerRadius = dp(context, 18).toFloat()
             }
             elevation = dp(context, 6).toFloat()
-            addView(label(context, title, 16f, ink, bold = true),
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dp(context, 7), dp(context, 8), dp(context, 7))
+                addView(label(context, title, 15f, ink, bold = true))
+                addView(label(context, call.caller, 13f, ink, bold = false))
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(label(context, call.durationText, 14f, ink, bold = true))
             addView(ImageButton(context).apply {
                 setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
                 setColorFilter(ink)
+                background = null
                 contentDescription = context.getString(R.string.call_dismiss_ended)
                 setOnClickListener { close() }
             }, LinearLayout.LayoutParams(dp(context, 48), dp(context, 48)))
@@ -213,7 +223,7 @@ internal object CallerIdBanner {
         textSize = 15f
         setTextColor(Color.WHITE)
         minHeight = dp(context, 48)
-        val pill = GradientDrawable().apply { setColor(color); cornerRadius = dp(context, 24).toFloat() }
+        val pill = GradientDrawable().apply { setColor(color); cornerRadius = dp(context, 17).toFloat() }
         backgroundTintList = null
         background = RippleDrawable(ColorStateList.valueOf(0x33ffffff), pill, null)
         setOnClickListener { action() }
@@ -231,7 +241,8 @@ internal object CallerIdBanner {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         } else null
         val heading = context.getString(caller.risk.heading)
-        val detail = listOfNotNull(caller.name, caller.number, caller.description).joinToString(" · ")
+        val detail = listOfNotNull(caller.name, caller.number?.let { displayPhoneNumber(it, phoneRegion(context)) },
+            caller.description).joinToString(" · ")
         val public = NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_audio_file)
             .setContentTitle(context.getString(R.string.caller_id)).build()
         val notification = NotificationCompat.Builder(context, CHANNEL)

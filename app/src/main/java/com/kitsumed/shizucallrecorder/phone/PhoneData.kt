@@ -36,6 +36,19 @@ internal data class FrequentContact(val contact: ContactNumber, val count: Int)
 
 internal const val FREQUENT_CONTACT_DAYS = 90
 
+private val displayableNumber = Regex("[+0-9() .\\-]+")
+private val indianMobile = Regex("(\\+91|0)?([6-9][0-9]{4})([0-9]{5})")
+
+internal fun displayPhoneNumber(number: String, region: String): String {
+    if (!displayableNumber.matches(number)) return number
+    val digits = PhoneNumberUtils.normalizeNumber(number)
+    if (region != "IN" && !digits.startsWith("+91")) return number
+    val match = indianMobile.matchEntire(digits) ?: return PhoneNumberUtils.formatNumber(digits, "IN") ?: number
+    val (prefix, first, second) = match.destructured
+    val leading = if (prefix == "+91") "$prefix " else prefix
+    return "$leading$first $second"
+}
+
 internal fun loadRecentCalls(context: Context): List<RecentCall> {
     val calls = CallLog.Calls.CONTENT_URI.buildUpon()
         .appendQueryParameter(CallLog.Calls.LIMIT_PARAM_KEY, "100").build()

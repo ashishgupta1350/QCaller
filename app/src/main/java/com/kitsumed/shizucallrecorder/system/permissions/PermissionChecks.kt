@@ -48,6 +48,10 @@ object PermissionChecks {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
+    /** Returns true if [Manifest.permission.RECORD_AUDIO] is granted (needed by the built-in recorder). */
+    fun hasMicrophonePermission(context: Context): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
     /**
      * Returns true if the app is exempt from Android's battery-optimisation restrictions.
      *

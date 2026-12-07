@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="settings_default_phone">Default phone app</string>
     <string name="settings_default_phone_active">QCaller is your default phone app</string>
     <string name="settings_default_phone_prompt">Use QCaller for incoming and outgoing calls</string>
@@ -14,8 +14,27 @@
     <string name="call_spam">Suspected spam</string>
     <string name="call_unknown">Unknown caller</string>
     <string name="call_answer">Answer</string>
+    <string name="call_answering">Answering…</string>
     <string name="call_decline">Decline</string>
     <string name="call_end">End call</string>
+    <string name="call_calling">Calling…</string>
+    <string name="call_minimize">Minimize call</string>
+    <string name="call_details">Caller details</string>
+    <string name="call_reply">Reply with a message</string>
+    <string name="call_other_lines">Other calls</string>
+    <string name="call_add">Add call</string>
+    <string name="call_merge">Merge calls</string>
+    <string name="call_conference">Conference call</string>
+    <string name="call_switch">Switch calls</string>
+    <string name="call_participants">Participants</string>
+    <string name="call_separate">Separate</string>
+    <string name="call_remove_participant">Remove</string>
+    <string name="call_record">Record</string>
+    <string name="call_record_starting">Starting recording…</string>
+    <string name="call_record_pause">Pause recording</string>
+    <string name="call_record_resume">Resume recording</string>
+    <string name="call_record_active">Recording</string>
+    <string name="call_record_unavailable">Recording couldn’t start. Check Settings → Call recording.</string>
     <string name="call_mute">Mute</string>
     <string name="call_unmute">Unmute</string>
     <string name="call_hold">Hold</string>

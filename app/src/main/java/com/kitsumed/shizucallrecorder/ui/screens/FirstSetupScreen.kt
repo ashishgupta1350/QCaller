@@ -2,6 +2,7 @@ package com.kitsumed.shizucallrecorder.ui.screens
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.NotificationManager
 import android.app.role.RoleManager
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -53,6 +54,8 @@ import com.kitsumed.shizucallrecorder.R
 import com.kitsumed.shizucallrecorder.data.AppPreferences
 import com.kitsumed.shizucallrecorder.integrations.shizuku.ShizukuConnectionManager
 import com.kitsumed.shizucallrecorder.onboarding.OnboardingStatus
+import com.kitsumed.shizucallrecorder.phone.createOngoingCallsChannel
+import com.kitsumed.shizucallrecorder.phone.ongoingCallsChannel
 import com.kitsumed.shizucallrecorder.services.callDetection.CallDetectionMode
 import com.kitsumed.shizucallrecorder.services.callDetection.CallDetectionOrchestrator
 import com.kitsumed.shizucallrecorder.system.PersistentFolderPickerContract
@@ -63,7 +66,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 
-private enum class SetupStep { Intro, Permissions, Screening, Shizuku, Battery, Folder, Detection, Finish }
+private enum class SetupStep {
+    Intro, DefaultPhone, Permissions, CallerBanner, CallNotifications, Screening, Shizuku, Battery, Folder, Detection, Finish
+}
 
 @SuppressLint("BatteryLife")
 @Composable
@@ -71,15 +76,18 @@ internal fun FirstSetupScreen(
     preferences: AppPreferences,
     status: OnboardingStatus.Status,
     onRefresh: () -> Unit,
+    recordingOnly: Boolean = false,
     onFinish: () -> Unit
 ) {
     val context = LocalContext.current
-    var step by rememberSaveable { mutableStateOf(SetupStep.Intro) }
+    var step by rememberSaveable { mutableStateOf(if (recordingOnly) SetupStep.Permissions else SetupStep.Intro) }
     var launched by rememberSaveable { mutableStateOf<SetupStep?>(null) }
     var shizukuDenied by rememberSaveable { mutableStateOf(false) }
     var folderRejected by rememberSaveable { mutableStateOf(false) }
     var detectionFailed by rememberSaveable { mutableStateOf(false) }
     val hasRecorder = ShizukuConnectionManager.isAvailable()
+    val reviewCallNotifications = Build.MANUFACTURER.equals("oneplus", ignoreCase = true) ||
+        Build.MANUFACTURER.equals("oppo", ignoreCase = true)
 
     fun advance(next: SetupStep) {
         onRefresh()
@@ -88,10 +96,23 @@ internal fun FirstSetupScreen(
     }
 
     val runtime = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        advance(SetupStep.Screening)
+        advance(SetupStep.CallerBanner)
+    }
+    val dialer = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        advance(SetupStep.Permissions)
+    }
+    val callerSettings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        onRefresh()
+        if (Settings.canDrawOverlays(context)) advance(SetupStep.CallNotifications)
+    }
+    val notificationSettings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        onRefresh()
     }
     val screening = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         advance(SetupStep.Shizuku)
+    }
+    val recordingSwitch = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        onRefresh()
     }
     val battery = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         advance(SetupStep.Folder)
@@ -121,15 +142,26 @@ internal fun FirstSetupScreen(
         }
     }
 
-    LaunchedEffect(step, status.shizukuRunning, status.shizukuPermissionGranted, status.audioCaptureAvailable) {
+    LaunchedEffect(step, status.shizukuRunning, status.shizukuPermissionGranted, status.audioCaptureAvailable, status.recordingSwitchEnabled) {
         if (step == SetupStep.Shizuku && status.shizukuRunning && status.shizukuPermissionGranted) {
-            if (status.audioCaptureAvailable) {
+            if (status.audioCaptureAvailable || status.microphoneGranted) {
                 advance(SetupStep.Battery)
             } else advance(SetupStep.Finish)
             return@LaunchedEffect
         }
         if (launched == step) return@LaunchedEffect
         when (step) {
+            SetupStep.DefaultPhone -> {
+                val roles = context.getSystemService(RoleManager::class.java)
+                if (roles == null || !roles.isRoleAvailable(RoleManager.ROLE_DIALER) ||
+                    roles.isRoleHeld(RoleManager.ROLE_DIALER)) advance(SetupStep.Permissions)
+                else {
+                    launched = step
+                    if (runCatching { dialer.launch(roles.createRequestRoleIntent(RoleManager.ROLE_DIALER)) }.isFailure) {
+                        advance(SetupStep.Permissions)
+                    }
+                }
+            }
             SetupStep.Permissions -> {
                 val permissions = buildList {
                     add(Manifest.permission.CALL_PHONE)
@@ -138,14 +170,18 @@ internal fun FirstSetupScreen(
                     add(Manifest.permission.READ_CALL_LOG)
                     add(Manifest.permission.WRITE_CALL_LOG)
                     add(Manifest.permission.READ_SMS)
+                    add(Manifest.permission.RECEIVE_SMS)
                     add(Manifest.permission.READ_PHONE_STATE)
+                    add(Manifest.permission.RECORD_AUDIO)
                     if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
                 }.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
-                if (permissions.isEmpty()) advance(SetupStep.Screening) else {
+                if (permissions.isEmpty()) advance(SetupStep.CallerBanner) else {
                     launched = step
                     runtime.launch(permissions.toTypedArray())
                 }
             }
+            SetupStep.CallerBanner -> if (Settings.canDrawOverlays(context)) advance(SetupStep.CallNotifications)
+            SetupStep.CallNotifications -> if (!reviewCallNotifications || !status.notificationsGranted) advance(SetupStep.Screening)
             SetupStep.Screening -> {
                 val roles = context.getSystemService(RoleManager::class.java)
                 if (roles == null || !roles.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING) ||
@@ -171,7 +207,12 @@ internal fun FirstSetupScreen(
                     folderRejected = true
                 }
             }
-            SetupStep.Shizuku -> if (!hasRecorder) advance(SetupStep.Finish) else if (!shizukuDenied) {
+            // The built-in recorder needs the microphone plus QCaller's accessibility switch (the UI below
+            // guides the user there). Shizuku is asked for only as a fallback when it is already running
+            // on the phone and the microphone was refused.
+            SetupStep.Shizuku -> if (status.microphoneGranted) {
+                if (status.recordingSwitchEnabled) advance(SetupStep.Battery)
+            } else if (!hasRecorder) advance(SetupStep.Battery) else if (!shizukuDenied) {
                 launched = step
                 shizukuDenied = runCatching { ShizukuConnectionManager.requestPermission() }.isFailure
             }
@@ -198,7 +239,10 @@ internal fun FirstSetupScreen(
     val recordingReady = status.isComplete() && !detectionFailed &&
         (preferences.isAutoRecordIncomingEnabled() || preferences.isAutoRecordOutgoingEnabled())
     val pendingTitle = when (step) {
+        SetupStep.DefaultPhone -> R.string.settings_default_phone
         SetupStep.Permissions -> R.string.setup_access_title
+        SetupStep.CallerBanner -> R.string.setup_caller_banner_title
+        SetupStep.CallNotifications -> R.string.call_channel_ongoing
         SetupStep.Screening -> R.string.setup_screening_title
         SetupStep.Battery -> R.string.setup_battery_title
         SetupStep.Folder -> R.string.setup_folder_title
@@ -234,15 +278,49 @@ internal fun FirstSetupScreen(
                         Spacer(Modifier.height(10.dp))
                         Button(onClick = {
                             preferences.setDisclaimerAccepted(true)
-                            advance(SetupStep.Permissions)
+                            advance(SetupStep.DefaultPhone)
                         }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.setup_get_started)) }
                     }
-                    SetupStep.Permissions, SetupStep.Screening, SetupStep.Battery -> {
+                    SetupStep.DefaultPhone, SetupStep.Permissions, SetupStep.Screening, SetupStep.Battery -> {
                         Text(stringResource(when (step) {
+                            SetupStep.DefaultPhone -> R.string.settings_default_phone_prompt
                             SetupStep.Screening -> R.string.setup_screening_body
                             SetupStep.Battery -> R.string.setup_battery_body
                             else -> R.string.setup_access_body
                         }))
+                    }
+                    SetupStep.CallerBanner -> {
+                        Text(stringResource(R.string.setup_caller_banner_body))
+                        Button(onClick = {
+                            runCatching {
+                                callerSettings.launch(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.fromParts("package", context.packageName, null)))
+                            }
+                        }) { Text(stringResource(R.string.setup_caller_banner_allow)) }
+                        if (Build.VERSION.SDK_INT >= 34 &&
+                            context.getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() == false) {
+                            TextButton(onClick = {
+                                runCatching {
+                                    callerSettings.launch(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                                        Uri.fromParts("package", context.packageName, null)))
+                                }
+                            }) { Text(stringResource(R.string.setup_full_screen_alerts)) }
+                        }
+                        TextButton(onClick = { advance(SetupStep.CallNotifications) }) {
+                            Text(stringResource(R.string.setup_continue))
+                        }
+                    }
+                    SetupStep.CallNotifications -> {
+                        Text(stringResource(R.string.setup_call_notifications_body))
+                        Button(onClick = {
+                            runCatching {
+                                context.createOngoingCallsChannel()
+                                notificationSettings.launch(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                    .putExtra(Settings.EXTRA_CHANNEL_ID, ongoingCallsChannel))
+                            }
+                        }) { Text(stringResource(R.string.setup_review_call_notifications)) }
+                        TextButton(onClick = { advance(SetupStep.Screening) }) { Text(stringResource(R.string.setup_continue)) }
                     }
                     SetupStep.Folder -> {
                         Text(stringResource(R.string.setup_folder_body))
@@ -255,7 +333,17 @@ internal fun FirstSetupScreen(
                             Text(stringResource(R.string.setup_skip))
                         }
                     }
-                    SetupStep.Shizuku -> {
+                    SetupStep.Shizuku -> if (status.microphoneGranted) {
+                        Text(stringResource(R.string.setup_accessibility_body))
+                        Button(onClick = {
+                            runCatching { recordingSwitch.launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                        }) { Text(stringResource(R.string.setup_accessibility_open)) }
+                        TextButton(onClick = { runCatching { recordingSwitch.launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", context.packageName, null))) } }) {
+                            Text(stringResource(R.string.setup_accessibility_app_info))
+                        }
+                        TextButton(onClick = { advance(SetupStep.Battery) }) { Text(stringResource(R.string.setup_skip)) }
+                    } else {
                         Text(stringResource(R.string.setup_recording_access))
                         if (shizukuDenied) TextButton(onClick = {
                             shizukuDenied = false

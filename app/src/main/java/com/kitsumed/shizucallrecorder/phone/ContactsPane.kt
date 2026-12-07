@@ -62,6 +62,7 @@ internal fun ContactsPane(
     onContactsChanged: () -> Unit
 ) {
     val context = LocalContext.current
+    val region = remember(context) { phoneRegion(context) }
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
     val (permission, requestPermission) = contactsAccess
@@ -206,13 +207,13 @@ internal fun ContactsPane(
                 val contact = entry.contact
                 val target = dialable(contact.number)
                 val count = pluralStringResource(R.plurals.contact_most_called_count, entry.count, entry.count)
-                PhoneListRow(contact.name, stringResource(R.string.contact_most_called_detail, contact.number, count),
+                PhoneListRow(contact.name, stringResource(R.string.contact_most_called_detail, displayPhoneNumber(contact.number, region), count),
                     onCall = { onCall(target) }, dialable = target.isNotBlank()) { openContact(contact) }
             }
         }
         items(contacts, key = ContactNumber::id) { contact ->
             val target = dialable(contact.number)
-            PhoneListRow(contact.name, contact.number, onCall = { onCall(target) }, dialable = target.isNotBlank()) {
+            PhoneListRow(contact.name, displayPhoneNumber(contact.number, region), onCall = { onCall(target) }, dialable = target.isNotBlank()) {
                 openContact(contact)
             }
         }
@@ -280,7 +281,7 @@ internal fun ContactsPane(
                     }
                     items(duplicates.orEmpty()) { candidates ->
                         Text(candidates.take(3).joinToString(" · ") { it.name })
-                        Text(candidates.first().number, style = MaterialTheme.typography.bodySmall)
+                        Text(displayPhoneNumber(candidates.first().number, region), style = MaterialTheme.typography.bodySmall)
                         TextButton(onClick = { mergeSelection = candidates }) {
                             Text(stringResource(R.string.contact_review_merge))
                         }

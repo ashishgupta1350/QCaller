@@ -55,6 +55,17 @@ class RecordingPlanResolver(
     }
 
     /**
+     * Plan for the built-in recorder ([InAppRecorder]): one microphone source, mono.
+     */
+    fun resolveInApp(): RecordingPlan = RecordingPlan(
+        primary = CapturePlan.AudioRecord(preferences.getInAppAudioSource()),
+        secondary = null,
+        isAudioChannelSplitEnabled = false,
+        codec = preferences.getAudioCodec(),
+        bitrate = preferences.getAudioBitRate()
+    ).also { AppLogger.d("Resolved built-in recording plan: $it") }
+
+    /**
      * Resolves the generic recording plan, based on [CapturePlan.AudioRecord] only.
      */
     private fun resolveNormalPlan(

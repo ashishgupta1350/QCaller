@@ -14,6 +14,7 @@
 
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
@@ -44,10 +45,14 @@
 
     <!-- Recording Foreground Job -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:ignore="ForegroundServicesPolicy" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
     <!-- Android 14+ Onwards (API 34) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- Android 11+ Onwards () -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Built-in recorder: QCaller records the call through the microphone in its own process. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
 
     <!-- Required so Android OS accepts our InCallService, we will later get the permission with AppOps -->
     <uses-permission android:name="android.permission.MANAGE_ONGOING_CALLS" />
@@ -112,6 +117,7 @@
             android:exported="false"
             android:excludeFromRecents="true"
             android:launchMode="singleTop"
+            android:theme="@style/Theme.QCaller.LiveCall"
             android:taskAffinity="${applicationId}.call" />
 
         <receiver
@@ -142,11 +148,26 @@
         <service
             android:name=".phone.QCallerInCallService"
             android:exported="true"
+            android:foregroundServiceType="phoneCall"
             android:permission="android.permission.BIND_INCALL_SERVICE">
             <meta-data android:name="android.telecom.IN_CALL_SERVICE_UI" android:value="true" />
             <intent-filter>
                 <action android:name="android.telecom.InCallService" />
             </intent-filter>
+        </service>
+
+        <!-- Lets the built-in recorder hear calls (Android silences other apps' microphones during calls). -->
+        <service
+            android:name=".services.recording.CallRecordingAccessibilityService"
+            android:exported="false"
+            android:label="@string/accessibility_recording_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/call_recording_accessibility" />
         </service>
 
         <service
@@ -200,7 +221,7 @@
         <service
             android:name=".services.recording.RecordingForegroundService"
             android:exported="false"
-            android:foregroundServiceType="dataSync|specialUse">
+            android:foregroundServiceType="dataSync|specialUse|microphone">
             <!--
                 Required by Android 14+ FGS type enforcement.
                 Describes why this service uses the specialUse type (call recording).
@@ -208,7 +229,7 @@
             -->
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Call recording: captures and write audio stream during phone calls via Shizuku." />
+                android:value="Call recording: captures and writes the audio stream during phone calls." />
         </service>
 
         <receiver

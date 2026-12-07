@@ -50,6 +50,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun RecentCallsPane(editing: Boolean, onEdit: (Boolean) -> Unit, onCall: (String) -> Unit) {
     val context = LocalContext.current
+    val region = remember(context) { phoneRegion(context) }
     val options = remember(context) { PhoneOptions(context) }
     val scope = rememberCoroutineScope()
     val (permission, requestPermission) = rememberPermission(Manifest.permission.READ_CALL_LOG)
@@ -111,7 +112,8 @@ internal fun RecentCallsPane(editing: Boolean, onEdit: (Boolean) -> Unit, onCall
         }
         items(calls, key = RecentCall::id) { call ->
             val number = dialable(call.number)
-            val title = call.name?.takeIf(String::isNotBlank) ?: call.number.ifBlank { stringResource(R.string.sms_unknown_sender) }
+            val title = call.name?.takeIf(String::isNotBlank)
+                ?: displayPhoneNumber(call.number, region).ifBlank { stringResource(R.string.sms_unknown_sender) }
             val subtitle = stringResource(R.string.phone_call_details,
                 stringResource(callDirectionLabel(call.type)), date.format(Date(call.date)))
             if (editing) ListItem(
@@ -128,7 +130,8 @@ internal fun RecentCallsPane(editing: Boolean, onEdit: (Boolean) -> Unit, onCall
     }
     details?.let { call ->
         val number = dialable(call.number)
-        val normalized = remember(number, context) { reputationNumber(number, phoneRegion(context)) }
+        val normalized = remember(number, region) { reputationNumber(number, region) }
+        val displayNumber = displayPhoneNumber(call.number, region)
         val reputation = remember(context) { SpamReputation.get(context) }
         val marked by produceState(false, normalized) {
             if (normalized != null) value = withContext(Dispatchers.IO) {
@@ -137,10 +140,10 @@ internal fun RecentCallsPane(editing: Boolean, onEdit: (Boolean) -> Unit, onCall
         }
         AlertDialog(
             onDismissRequest = { details = null },
-            title = { Text(call.name ?: call.number.ifBlank { stringResource(R.string.sms_unknown_sender) }) },
+            title = { Text(call.name ?: displayNumber.ifBlank { stringResource(R.string.sms_unknown_sender) }) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    if (call.number.isNotBlank()) Text(call.number)
+                    if (displayNumber.isNotBlank()) Text(displayNumber)
                     Text(stringResource(R.string.phone_call_details, stringResource(callDirectionLabel(call.type)),
                         date.format(Date(call.date))))
                     if (call.duration > 0) Text(stringResource(R.string.recent_duration, DateUtils.formatElapsedTime(call.duration)))
@@ -180,7 +183,7 @@ internal fun RecentCallsPane(editing: Boolean, onEdit: (Boolean) -> Unit, onCall
         AlertDialog(
             onDismissRequest = { redial = null },
             title = { Text(stringResource(R.string.recent_confirm_title)) },
-            text = { Text(number) },
+            text = { Text(displayPhoneNumber(number, region)) },
             confirmButton = {
                 TextButton(onClick = { redial = null; onCall(number) }) { Text(stringResource(R.string.phone_call)) }
             },

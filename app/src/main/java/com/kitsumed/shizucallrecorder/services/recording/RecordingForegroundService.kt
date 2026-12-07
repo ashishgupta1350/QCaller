@@ -21,7 +21,9 @@ import com.kitsumed.shizucallrecorder.R
 import com.kitsumed.shizucallrecorder.data.AppPreferences
 import com.kitsumed.shizucallrecorder.data.call.EnrichedCallData
 import com.kitsumed.shizucallrecorder.data.recording.RecordingFailure
+import com.kitsumed.shizucallrecorder.data.recording.RecordingPlan
 import com.kitsumed.shizucallrecorder.integrations.shizuku.ShizukuConnectionManager
+import com.kitsumed.shizucallrecorder.system.permissions.PermissionChecks
 import com.kitsumed.shizucallrecorder.utils.AppLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +31,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
@@ -48,6 +51,7 @@ class RecordingForegroundService : Service() {
 
         /** Intent action sent to this service to stop the current recording session and kill the service. */
         const val ACTION_STOP_RECORDING = "com.kitsumed.shizucallrecorder.STOP_RECORDING"
+        internal const val EXTRA_PHONE_CALL_ID = "phone_call_id"
 
         // -- Intent action for controlling an active recording session with notifications. --
 
@@ -65,6 +69,9 @@ class RecordingForegroundService : Service() {
 
         /** Intent action sent to this service when the user dismisses the notification (Android 14+). */
         const val ACTION_NOTIFICATION_DISMISSED = "com.kitsumed.shizucallrecorder.SERVICE_NOTIFICATION_DISMISSED"
+        private val _serviceState = MutableStateFlow<RecordingServiceState>(RecordingServiceState.Standby())
+        internal val serviceState = _serviceState.asStateFlow()
+        internal val inCallControlsVisible = MutableStateFlow(false)
     }
 
     // ── Dependencies ──────────────────────────────────────────────────────────
@@ -80,16 +87,13 @@ class RecordingForegroundService : Service() {
     /** IPC stub to the privileged ShellService running in the shell process. */
     private var shellService: IShellService? = null
 
+    /** True while the built-in recorder ([InAppRecorder]) is capturing the microphone. */
+    private var usesMicrophone = false
+
     /** Scope for service lifecycle operations (binding, etc.) */
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     // ── Recording session state ────────────────────────────────────────────────────────
-
-    /* The current state of the service. */
-    private val _serviceState = MutableStateFlow<RecordingServiceState>(RecordingServiceState.Standby(null))
-
-    /* Exposes the current state of the recording service (read-only) for external observation. */
-    val serviceState = _serviceState.asStateFlow()
 
     // ── Service lifecycle ──────────────────────────────────────────────────────────────
 
@@ -105,20 +109,21 @@ class RecordingForegroundService : Service() {
         // Launch a collector to do actions on the service state changes
         serviceScope.launch(Dispatchers.Main.immediate) { // Use immediate to ensure we get the initial (oldState) value on launch
             var oldState: RecordingServiceState = _serviceState.value
-            _serviceState.collect { newState ->
+            combine(_serviceState, inCallControlsVisible, ::Pair).collect { (newState, inCallVisible) ->
                 if (oldState != newState) {
                     updateNotification()
                     notificationHelper.handleStateChangeToasts(oldState, newState)
-                    overlayController.showOverlay(newState)
                     oldState = newState
                 }
+                if (inCallVisible || newState.metadata == null) overlayController.hideOverlay()
+                else overlayController.showOverlay(newState)
             }
         }
 
         shizukuManager = ShizukuConnectionManager(this) {
             AppLogger.w( "Received callback from ShizukuConnectionManager: Shizuku disconnected unexpectedly. Stopping recording service...")
             // Handle cleanup if the service dies during recording
-            if (_serviceState.value.isRecordingActive) {
+            if (_serviceState.value.isRecordingActive && !usesMicrophone) {
                 notificationHelper.showErrorNotification(getString(R.string.archive_recording_failed))
                 stopRecordingSessionAndService()
             }
@@ -141,23 +146,27 @@ class RecordingForegroundService : Service() {
      * @param startId Unique ID for this start request (not used; state is managed manually).
      * @return [Service.START_NOT_STICKY].
      */
+    private var phoneCallId: String? = null
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
         val state = _serviceState.value
-
-        var currentMeta = state.metadata
-
-        // Parse metadata if present in the intent (START/STANDBY)
-        if (intent != null) {
-            val newMetadata = IntentCompat.getParcelableExtra(
-                intent,
-                EnrichedCallData.EXTRA_METADATA,
-                EnrichedCallData::class.java
-            )
-            if (newMetadata != null) {
-                currentMeta = newMetadata
+        val requestedCallId = intent?.getStringExtra(EXTRA_PHONE_CALL_ID)
+        val requestedMetadata = intent?.let {
+            IntentCompat.getParcelableExtra(it, EnrichedCallData.EXTRA_METADATA, EnrichedCallData::class.java)
+        }
+        if (action == ACTION_STOP_RECORDING || action == ACTION_PAUSE_RECORDING || action == ACTION_RESUME_RECORDING) {
+            if (requestedCallId != null && requestedCallId != phoneCallId) {
+                if (state.metadata == null) stopSelf(startId)
+                return START_NOT_STICKY
+            }
+            if (requestedMetadata != null && requestedMetadata != state.metadata) {
+                if (state.metadata == null) stopSelf(startId)
+                return START_NOT_STICKY
             }
         }
+
+        val currentMeta = requestedMetadata ?: state.metadata
 
         // Quickly show a notification to satisfy Android's foreground service requirements,
         // as starting/waiting for Shizuku can take long enough for the OS to kill the service.
@@ -165,7 +174,7 @@ class RecordingForegroundService : Service() {
 
         when (action) {
             ACTION_START_RECORDING, ACTION_MANUAL_START -> {
-                if (state.isRecordingActive) {
+                if (state.isRecordingActive || state.isStarting) {
                     AppLogger.w( "Start request ignored. A session is already on-going.")
                     return START_NOT_STICKY
                 }
@@ -178,7 +187,23 @@ class RecordingForegroundService : Service() {
                     return START_NOT_STICKY // We won't reach this anyway.
                 }
 
-                _serviceState.update { RecordingServiceState.Starting(currentMeta) }
+                phoneCallId = requestedCallId
+                val starting = RecordingServiceState.Starting(currentMeta)
+                _serviceState.value = starting
+
+                // Built-in recorder: no Shizuku needed, records the microphone inside QCaller's own process.
+                if (shouldUseInAppRecorder()) {
+                    AppLogger.i("Using the built-in recorder (microphone source ${appPreferences.getInAppAudioSource()}).")
+                    usesMicrophone = true
+                    updateNotification()
+                    startNewRecordingSession(InAppRecorder(), currentMeta, recordingPlanResolver.resolveInApp())
+                    if (_serviceState.value === starting) {
+                        usesMicrophone = false
+                        phoneCallId = null
+                        _serviceState.value = RecordingServiceState.Standby(currentMeta)
+                    }
+                    return START_NOT_STICKY
+                }
 
                 // If enabled in the user preferences, we try to start the Shizuku as we are now starting the recording.
                 tryStartShizukuServer()
@@ -186,17 +211,20 @@ class RecordingForegroundService : Service() {
                 serviceScope.launch {
                     try {
                         // Wait for Shizuku server to be available
-                        ShizukuConnectionManager.waitForServer()
+                        check(ShizukuConnectionManager.waitForServer()) { "Recording helper did not start" }
                         val service = shizukuManager.getShellService()
+                        if (_serviceState.value !== starting) return@launch
                         shellService = service // update local ref
                         startNewRecordingSession(service, currentMeta)
                     } catch (e: SecurityException) { // Shizuku permission not granted
+                        if (_serviceState.value !== starting) return@launch
                         AppLogger.e( "Shizuku permission was denied / not granted", e)
                         notificationHelper.showErrorNotification(getString(R.string.archive_recording_failed))
                         stopRecordingSessionAndService()
                     } catch (e: Exception) { // Shizuku not running or other binding connection errors
                         // Don't catch coroutine cancellations, they are used for cleanup. This creates a false error notification when everything's fine.
                         if (e is CancellationException) throw e
+                        if (_serviceState.value !== starting) return@launch
 
                         AppLogger.e( "Failed to perform ShellService binding with Shizuku. Ensure it is running, else look at error related to failed binding.", e)
                         notificationHelper.showErrorNotification(getString(R.string.archive_recording_failed))
@@ -204,7 +232,8 @@ class RecordingForegroundService : Service() {
                     } finally {
                         _serviceState.update { currentState ->
                             // If we failed to start the recording session, we should return to standby state with the current metadata.
-                            if (currentState is RecordingServiceState.Starting) {
+                            if (currentState === starting) {
+                                phoneCallId = null
                                 RecordingServiceState.Standby(currentMeta)
                             } else {
                                 currentState
@@ -215,6 +244,7 @@ class RecordingForegroundService : Service() {
             }
 
             ACTION_STANDBY -> {
+                if (state.isRecordingActive || state.isStarting) return START_NOT_STICKY
                 _serviceState.update { RecordingServiceState.Standby(currentMeta) }
                 serviceScope.launch {
                     // If enabled in the user preferences, we try to start the Shizuku server as early as possible (in the standby state, RINGING/OUTGOING),
@@ -263,7 +293,7 @@ class RecordingForegroundService : Service() {
      * **This does not check the user preference for if shizuku should only start when recording or directly at standby**.
      */
     private fun tryStartShizukuServer() {
-        if (appPreferences.isShizukuAutoManageEnabled()) {
+        if (appPreferences.isShizukuAutoManageEnabled() && !ShizukuConnectionManager.isAvailable()) {
             val authKey = appPreferences.getShizukuAuthKey()
             if (authKey.isNotBlank()) {
                 ShizukuConnectionManager.startServer(this, authKey)
@@ -298,13 +328,15 @@ class RecordingForegroundService : Service() {
      * @param service The [IShellService] instance to use for recording.
      * @param metadata The [EnrichedCallData] containing call information for the recording session.
      */
-    private fun startNewRecordingSession(service: IShellService, metadata: EnrichedCallData) {
+    private fun startNewRecordingSession(
+        service: IShellService,
+        metadata: EnrichedCallData,
+        plan: RecordingPlan = recordingPlanResolver.resolve(metadata)
+    ) {
         if (_serviceState.value.isRecordingActive) {
             AppLogger.w("startNewRecordingSession() called while a session is already active – ignoring")
             return
         }
-
-        val plan = recordingPlanResolver.resolve(metadata)
 
         AppLogger.i("Resolved final recording plan: $plan")
 
@@ -347,11 +379,24 @@ class RecordingForegroundService : Service() {
     /**
      * Stops the current recording session (if any) and stops the foreground service.
      */
+    /**
+     * True when the Shizuku recorder is not ready but QCaller may use the microphone itself.
+     * Shizuku is kept only as a silent fallback for phones where it is already set up.
+     */
+    private fun shouldUseInAppRecorder(): Boolean {
+        val shizukuReady = ShizukuConnectionManager.isAvailable() && ShizukuConnectionManager.hasPermission()
+        val shizukuManaged = appPreferences.isShizukuAutoManageEnabled() && appPreferences.getShizukuAuthKey().isNotBlank()
+        return !shizukuReady && !shizukuManaged && PermissionChecks.hasMicrophonePermission(this)
+    }
+
     private fun stopRecordingSessionAndService() {
+        usesMicrophone = false
+        phoneCallId = null
         val activeSession = (_serviceState.value as? RecordingServiceState.Active)?.session
 
         if (activeSession == null) {
             AppLogger.d("No active session, exiting standby state, removing foreground notification and stopping service.")
+            _serviceState.value = RecordingServiceState.Standby()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return
@@ -408,10 +453,29 @@ class RecordingForegroundService : Service() {
         if (Build.VERSION.SDK_INT >= 34) {
             // specialUse is the best type to use from Android 14+ for our call recording use-cases.
             // See: https://developer.android.com/about/versions/14/changes/fgs-types-required#special-use
+            // The built-in recorder also needs the microphone type, or Android 14+ feeds it silence.
+            if (usesMicrophone) {
+                try {
+                    startForeground(
+                        RecordingNotificationHelper.SERVICE_NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                    )
+                    return
+                } catch (e: SecurityException) {
+                    AppLogger.w("Android refused the microphone foreground type (app not in an eligible state).", e)
+                }
+            }
             startForeground(
                 RecordingNotificationHelper.SERVICE_NOTIFICATION_ID,
                 notification,
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else if (usesMicrophone) {
+            startForeground(
+                RecordingNotificationHelper.SERVICE_NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             )
         } else {
             // Android 11-13 uses the not yet restricted Data Sync type.

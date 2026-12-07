@@ -81,6 +81,13 @@
     <string name="setup_recorder_title">Call recording</string>
     <string name="setup_recording_access">Review the permission prompt to enable automatic call recording.</string>
     <string name="setup_try_again">Try again</string>
+    <string name="placeholder_caller_desc">Saved contact name, or the phone number when the caller is not saved</string>
+    <string name="placeholder_date_short_desc">Short date and time, like the phone’s recorder (yyMMddHHmm, e.g. 2612062220)</string>
+    <string name="accessibility_recording_label">QCaller call recording</string>
+    <string name="accessibility_recording_description">Lets QCaller record both sides of your phone calls. Android mutes call recording for apps without this switch. QCaller does not read your screen or what you type.</string>
+    <string name="setup_accessibility_body">Android mutes call recording unless QCaller’s recording switch is on. Tap Turn on, open Installed apps or Downloaded apps, choose QCaller call recording, and switch it on. If the switch is greyed out, go back, open QCaller’s App info, tap ⋮, choose Allow restricted settings, and try again.</string>
+    <string name="setup_accessibility_open">Turn on</string>
+    <string name="setup_accessibility_app_info">Open App info</string>
     <string name="setup_skip">Continue without recording</string>
     <string name="setup_checking_recording">Checking recording availability…</string>
     <string name="setup_ready_title">Recording is ready</string>
@@ -90,6 +97,13 @@
     <string name="setup_open_app">Open QCaller</string>
     <string name="setup_system_settings">Open Android app permissions</string>
     <string name="setup_manage_access">Permissions and setup</string>
+    <string name="setup_continue">Continue</string>
+    <string name="setup_caller_banner_title">Caller banner</string>
+    <string name="setup_caller_banner_body">Allow QCaller to show caller information and call controls over other apps. This also lets you see the call ended banner when you’re outside QCaller.</string>
+    <string name="setup_caller_banner_allow">Allow caller banner</string>
+    <string name="setup_full_screen_alerts">Manage full-screen call alerts</string>
+    <string name="setup_call_notifications_body">Turn off Set to silent for Ongoing calls if you want the call indicator beside the clock. Your phone controls how the indicator looks.</string>
+    <string name="setup_review_call_notifications">Review call notifications</string>
     <string name="phone_keypad">Keypad</string>
     <string name="phone_keypad_hint">Enter a number</string>
     <string name="phone_plus">Add plus sign</string>
@@ -105,6 +119,9 @@
     <string name="archive_recording_failed">Call audio couldn’t be captured on this phone.</string>
     <string name="archive_preparing_recording">Preparing call recording…</string>
     <string name="settings_recording_unavailable">Recording is unavailable with this phone’s current setup.</string>
+    <string name="settings_recording_audio_restricted">Direct call recording is unavailable on this phone with its current setup. You can open recordings saved by your phone’s built-in recorder.</string>
+    <string name="settings_finish_recording_setup">Finish recording setup</string>
+    <string name="settings_open_phone_recordings">Open recordings</string>
     <string name="settings_recording_follow_preferences">Calls are recorded according to the switches below.</string>
     <string name="archive_default_folder">QCaller’s private folder on this phone</string>
     <string name="archive_use_default_folder">Use app folder</string>

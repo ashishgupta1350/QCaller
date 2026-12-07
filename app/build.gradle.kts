@@ -65,8 +65,8 @@ android {
         minSdk = 30
         targetSdk = 37
         // Keep theses two values hard-coded here and update them per version. (To keep F-Droid compatibility since their parser is very basic)
-        versionCode = 47
-        versionName = "0.4.22"
+        versionCode = 53
+        versionName = "0.4.28"
     }
     signingConfigs {
         // Signing config for CI environments.

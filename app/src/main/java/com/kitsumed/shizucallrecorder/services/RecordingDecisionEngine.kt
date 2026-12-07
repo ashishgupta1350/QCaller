@@ -76,9 +76,7 @@ class RecordingDecisionEngine private constructor(context: Context) {
      * @return true is an Intent to start/standby the [com.kitsumed.shizucallrecorder.services.recording.RecordingForegroundService] was fired successfully, false if there was an error
      */
     suspend fun executeDecisionPipeline(rawData: RawCallData): Boolean {
-        if (!appPreferences.isDisclaimerAccepted() ||
-            (!appPreferences.isShizukuAutoManageEnabled() &&
-                !ShizukuConnectionManager.hasPermission())) return false
+        if (!canRecord()) return false
         AppLogger.i( "Starting recording decision pipeline for ${rawData.direction} call")
 
         // Step 1: Transform to EnrichedCallData
@@ -91,6 +89,24 @@ class RecordingDecisionEngine private constructor(context: Context) {
 
         // Step 3: Fire appropriate Intent
         return fireRecordingServiceIntent(enrichedData, shouldAutoRecord)
+    }
+
+    internal fun canRecord(): Boolean {
+        if (!appPreferences.isDisclaimerAccepted()) return false
+        // Built-in recorder: only needs microphone access.
+        if (PermissionChecks.hasMicrophonePermission(appContext)) return true
+        // Fallback: Shizuku recorder, for phones where it is already set up.
+        if (ShizukuConnectionManager.isAvailable()) return ShizukuConnectionManager.hasPermission()
+        return appPreferences.isShizukuAutoManageEnabled() &&
+            appPreferences.getShizukuAuthKey().isNotBlank() &&
+            ShizukuConnectionManager.getPackageName(appContext) != null
+    }
+
+    internal suspend fun startManualRecording(raw: RawCallData, callId: String, stillActive: () -> Boolean): Boolean {
+        if (!canRecord()) return false
+        val metadata = EnrichedCallData.enrichMetadata(appContext, raw)
+        if (!stillActive()) return false
+        return fireRecordingServiceIntent(metadata, RecordingForegroundService.ACTION_MANUAL_START, callId)
     }
 
     /**
@@ -295,9 +311,14 @@ class RecordingDecisionEngine private constructor(context: Context) {
             RecordingForegroundService.ACTION_STANDBY
         }
 
+        return fireRecordingServiceIntent(enrichedData, action)
+    }
+
+    private fun fireRecordingServiceIntent(enrichedData: EnrichedCallData, action: String, callId: String? = null): Boolean {
         val intent = Intent(appContext, RecordingForegroundService::class.java).apply {
             this.action = action
             putExtra(EnrichedCallData.EXTRA_METADATA, enrichedData)
+            if (callId != null) putExtra(RecordingForegroundService.EXTRA_PHONE_CALL_ID, callId)
         }
 
         try {

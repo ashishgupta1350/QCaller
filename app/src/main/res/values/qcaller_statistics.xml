@@ -53,5 +53,6 @@
     <string name="caller_full_screen_setting">Full-screen incoming calls</string>
     <string name="caller_full_screen_help">Allow QCaller to open incoming call controls on the lock screen.</string>
     <string name="call_ended">Call ended</string>
+    <string name="call_ended_detail">%1$s · %2$s</string>
     <string name="call_dismiss_ended">Dismiss call ended notice</string>
 </resources>

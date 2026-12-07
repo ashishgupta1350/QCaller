@@ -32,6 +32,7 @@ import com.kitsumed.shizucallrecorder.BuildConfig
 import com.kitsumed.shizucallrecorder.R
 import com.kitsumed.shizucallrecorder.data.AppPreferences
 import com.kitsumed.shizucallrecorder.drive.DriveBackupPanel
+import com.kitsumed.shizucallrecorder.onboarding.OnboardingStatus
 import com.kitsumed.shizucallrecorder.phone.RecordingsScreen
 import com.kitsumed.shizucallrecorder.phone.SpamScreen
 import com.kitsumed.shizucallrecorder.system.PersistentFolderPickerContract
@@ -43,7 +44,7 @@ import com.kitsumed.shizucallrecorder.transcription.GeminiKeySettings
 @Composable
 internal fun ArchiveSettingsScreen(
     preferences: AppPreferences,
-    recordingReady: Boolean,
+    recordingStatus: OnboardingStatus.Status,
     page: ArchiveSettingsPage,
     transcriptId: String?,
     onTranscriptOpened: () -> Unit,
@@ -54,7 +55,8 @@ internal fun ArchiveSettingsScreen(
     when (page) {
         ArchiveSettingsPage.Overview -> SettingsOverview(onNavigate, onSetup)
         ArchiveSettingsPage.Recordings -> RecordingsScreen(transcriptId, onTranscriptOpened) { onNavigate(ArchiveSettingsPage.Gemini) }
-        ArchiveSettingsPage.Recording -> RecordingSettings(preferences, recordingReady, onChange)
+        ArchiveSettingsPage.Recording -> RecordingSettings(preferences, recordingStatus, onSetup,
+            onRecordings = { onNavigate(ArchiveSettingsPage.Recordings) }, onChange = onChange)
         ArchiveSettingsPage.Drive -> DriveBackupPanel()
         ArchiveSettingsPage.Gemini -> GeminiKeySettings()
         ArchiveSettingsPage.Spam -> SpamScreen()
@@ -83,7 +85,13 @@ internal enum class ArchiveSettingsPage(@param:StringRes val title: Int) {
 }
 
 @Composable
-private fun RecordingSettings(preferences: AppPreferences, recordingReady: Boolean, onChange: () -> Unit) {
+private fun RecordingSettings(
+    preferences: AppPreferences,
+    status: OnboardingStatus.Status,
+    onSetup: () -> Unit,
+    onRecordings: () -> Unit,
+    onChange: () -> Unit
+) {
     val context = LocalContext.current
     var incoming by remember { mutableStateOf(preferences.isAutoRecordIncomingEnabled()) }
     var outgoing by remember { mutableStateOf(preferences.isAutoRecordOutgoingEnabled()) }
@@ -98,6 +106,7 @@ private fun RecordingSettings(preferences: AppPreferences, recordingReady: Boole
         }.isFailure
     }
     val listColors = ListItemDefaults.colors(containerColor = Color.Transparent)
+    val ready = status.isComplete()
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -108,20 +117,35 @@ private fun RecordingSettings(preferences: AppPreferences, recordingReady: Boole
                         colors = listColors,
                         headlineContent = { Text(stringResource(R.string.setup_recorder_title), style = MaterialTheme.typography.titleLarge) },
                         supportingContent = {
-                            Text(stringResource(if (recordingReady) R.string.settings_recording_follow_preferences
-                            else R.string.settings_recording_unavailable))
+                            Text(stringResource(when {
+                                ready -> R.string.settings_recording_follow_preferences
+                                !status.recorderReady -> R.string.settings_recording_audio_restricted
+                                else -> R.string.settings_recording_unavailable
+                            }))
                         }
                     )
-                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                    RecordingSwitch(R.string.settings_auto_record_incoming, incoming) {
-                        incoming = it
-                        preferences.setAutoRecordIncomingEnabled(it)
-                        onChange()
+                    if (!ready) {
+                        run {
+                            TextButton(onClick = onSetup, modifier = Modifier.padding(start = 8.dp)) {
+                                Text(stringResource(R.string.settings_finish_recording_setup))
+                            }
+                        }
+                        TextButton(onClick = onRecordings, modifier = Modifier.padding(start = 8.dp)) {
+                            Text(stringResource(R.string.settings_open_phone_recordings))
+                        }
                     }
-                    RecordingSwitch(R.string.settings_auto_record_outgoing, outgoing) {
-                        outgoing = it
-                        preferences.setAutoRecordOutgoingEnabled(it)
-                        onChange()
+                    if (ready) {
+                        HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                        RecordingSwitch(R.string.settings_auto_record_incoming, incoming) {
+                            incoming = it
+                            preferences.setAutoRecordIncomingEnabled(it)
+                            onChange()
+                        }
+                        RecordingSwitch(R.string.settings_auto_record_outgoing, outgoing) {
+                            outgoing = it
+                            preferences.setAutoRecordOutgoingEnabled(it)
+                            onChange()
+                        }
                     }
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                     ListItem(

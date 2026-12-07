@@ -19,6 +19,7 @@ private val internationalNumber = Regex("\\+[1-9][0-9]{6,14}")
 
 internal fun phoneRegion(context: Context): String =
     runCatching { context.getSystemService(TelephonyManager::class.java)?.simCountryIso }.getOrNull()
+        .orEmpty().split(',').firstOrNull { it.length == 2 && it.all(Char::isLetter) }
         .orEmpty().ifBlank { Locale.getDefault().country.ifBlank { "IN" } }.uppercase(Locale.ROOT)
 
 internal fun reputationNumber(input: String, region: String): String? {
