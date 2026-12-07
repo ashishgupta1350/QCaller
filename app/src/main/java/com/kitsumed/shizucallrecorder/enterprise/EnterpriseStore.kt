@@ -92,6 +92,40 @@ internal class EnterpriseStore private constructor(context: Context) :
         changed()
     }
 
+    /**
+     * Replaces the known leads with the CRM's current list (new and reassigned leads in, removed ones out).
+     * Remembered "not a lead" answers stay unless the number is now a lead.
+     */
+    @Synchronized
+    fun syncLeads(current: List<CachedLead>) {
+        val db = writableDatabase
+        val now = System.currentTimeMillis()
+        db.beginTransaction()
+        try {
+            db.delete("leads", "known = 1", null)
+            current.forEach { lead ->
+                db.replaceOrThrow("leads", null, ContentValues().apply {
+                    put("key", lead.key)
+                    put("known", 1)
+                    put("lead_id", lead.leadId)
+                    put("name", lead.name)
+                    put("masked", lead.masked)
+                    put("updated_at", now)
+                })
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        // Update the in-memory cache in place, so lookups during the sync never see an empty list.
+        if (leadsLoaded) {
+            val keep = current.associateBy(CachedLead::key)
+            leads.entries.removeIf { it.value.known && it.key !in keep }
+            leads.putAll(keep)
+        }
+        changed()
+    }
+
     @Synchronized
     private fun loadLeads() {
         if (leadsLoaded) return

@@ -228,6 +228,8 @@ class EnterprisePollWorker(context: Context, params: WorkerParameters) : Corouti
         val api = EnterpriseApi.paired(app) ?: return@withContext Result.success()
         try {
             session.saveMe(api.me())
+            // Older CRMs don't have this endpoint; calls then fall back to the lookup and the after-call sheet.
+            runCatching { api.leadKeys() }.onSuccess { EnterpriseStore.get(app).syncLeads(it) }
             val (items, serverTime) = api.notifications(session.notificationsSince)
             items.forEach { Enterprise.postCrmNotification(app, it) }
             if (session.isPaired) {

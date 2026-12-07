@@ -152,6 +152,12 @@ internal class EnterpriseApi private constructor(
         json("POST", "/api/device/leads/${path(id)}/followup", JSONObject().put("at", at ?: JSONObject.NULL))
     )
 
+    /** The rep's leads as number keys (hashes, never numbers), so calls with them are known however they were dialled. */
+    suspend fun leadKeys(): List<CachedLead> = json("GET", "/api/device/lead-keys").items().mapNotNull { item ->
+        val key = item.text("key")?.takeIf { it.length == 64 } ?: return@mapNotNull null
+        CachedLead(key, true, item.text("lead_id")?.takeIf(EnterpriseRules::isServerId), item.text("name"), item.text("phone_masked"))
+    }
+
     suspend fun lookup(phone: String): LookupResult {
         val result = json("POST", "/api/device/lookup", JSONObject().put("phone", phone))
         val lead = result.optJSONObject("lead")

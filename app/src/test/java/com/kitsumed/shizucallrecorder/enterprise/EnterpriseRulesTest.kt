@@ -63,6 +63,8 @@ class EnterpriseRulesTest {
         assertFalse(key.contains("9812345210"))
         assertEquals(key, EnterpriseRules.numberKey("+919812345210"))
         assertNotEquals(key, EnterpriseRules.numberKey("+919812345211"))
+        // The CRM computes the same key for GET /api/device/lead-keys (tests/domain.test.ts pins this value too).
+        assertEquals("246a05fe2a42d323cba582b400ca38a9a200a69450772bc537779218f0171573", key)
     }
 
     @Test
