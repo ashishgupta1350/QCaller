@@ -107,7 +107,8 @@ internal object EnterpriseRules {
     fun uploadDecision(policy: UploadPolicy, isCrmLead: Boolean): UploadDecision = when (policy) {
         UploadPolicy.All -> UploadDecision.Upload
         UploadPolicy.Leads -> if (isCrmLead) UploadDecision.Upload else UploadDecision.Skip
-        UploadPolicy.Choose -> UploadDecision.Ask
+        // Calls with CRM leads always go to the CRM; the rep is asked only about other calls.
+        UploadPolicy.Choose -> if (isCrmLead) UploadDecision.Upload else UploadDecision.Ask
     }
 
     /** The Content-Type the CRM accepts for a recording, or null when the format can't be uploaded. */

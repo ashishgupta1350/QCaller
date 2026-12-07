@@ -14,7 +14,7 @@ class EnterpriseRulesTest {
         assertEquals(UploadDecision.Upload, EnterpriseRules.uploadDecision(UploadPolicy.All, isCrmLead = false))
         assertEquals(UploadDecision.Upload, EnterpriseRules.uploadDecision(UploadPolicy.Leads, isCrmLead = true))
         assertEquals(UploadDecision.Skip, EnterpriseRules.uploadDecision(UploadPolicy.Leads, isCrmLead = false))
-        assertEquals(UploadDecision.Ask, EnterpriseRules.uploadDecision(UploadPolicy.Choose, isCrmLead = true))
+        assertEquals(UploadDecision.Upload, EnterpriseRules.uploadDecision(UploadPolicy.Choose, isCrmLead = true))
         assertEquals(UploadDecision.Ask, EnterpriseRules.uploadDecision(UploadPolicy.Choose, isCrmLead = false))
     }
 

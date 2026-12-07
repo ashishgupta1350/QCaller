@@ -119,6 +119,21 @@ internal class EnterpriseStore private constructor(context: Context) :
         arrayOf(key, (startedAt - TimeUnit.MINUTES.toMillis(10)).toString(), (startedAt + TimeUnit.MINUTES.toMillis(1)).toString())
     ).use { if (it.moveToFirst()) it.getString(0) else null }
 
+    /** Number key and time of each lead dialled since [since] (one per number: the latest). */
+    fun recentDials(since: Long): List<Pair<String, Long>> = readableDatabase.rawQuery(
+        "SELECT key, at FROM dials WHERE at >= ?", arrayOf(since.toString())
+    ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getString(0) to cursor.getLong(1)) } }
+
+    fun forgetDial(key: String) {
+        writableDatabase.delete("dials", "key = ?", arrayOf(key))
+    }
+
+    /** True when a call with this number that started within 2 minutes of [startedAt] is already queued or sent. */
+    fun hasCallNear(key: String, startedAt: Long): Boolean = readableDatabase.rawQuery(
+        "SELECT 1 FROM calls WHERE key = ? AND started_at BETWEEN ? AND ? LIMIT 1",
+        arrayOf(key, (startedAt - TimeUnit.MINUTES.toMillis(2)).toString(), (startedAt + TimeUnit.MINUTES.toMillis(2)).toString())
+    ).use { it.moveToFirst() }
+
     // ---- QCaller recordings, matched to calls by number hash, direction and time ----
 
     fun recordingFinished(identity: String, uri: String, key: String, direction: String, finishedAt: Long) {

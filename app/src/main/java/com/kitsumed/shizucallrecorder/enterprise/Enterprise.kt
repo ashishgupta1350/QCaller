@@ -1,16 +1,21 @@
 package com.kitsumed.shizucallrecorder.enterprise
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.role.RoleManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.CallLog
 import android.telecom.Call
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -22,10 +27,12 @@ import com.kitsumed.shizucallrecorder.MainActivity
 import com.kitsumed.shizucallrecorder.R
 import com.kitsumed.shizucallrecorder.data.call.CallDirection
 import com.kitsumed.shizucallrecorder.system.storage.RecordingStorage
+import com.kitsumed.shizucallrecorder.utils.AppLogger
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -63,6 +70,7 @@ internal object Enterprise {
     private const val AFTER_CALL_NOTIFICATION = 5120
     private const val UNPAIRED_NOTIFICATION = 5121
     private const val NOTIFICATION_TAG = "crm"
+    private const val TAG = "Enterprise"
     /** Gives the rep time to answer the after-call sheet before an automatic upload. */
     val SHEET_GRACE_MILLIS = TimeUnit.MINUTES.toMillis(2)
 
@@ -122,6 +130,7 @@ internal object Enterprise {
         scope.launch {
             runCatching {
                 val store = EnterpriseStore.get(app)
+                catchUpDialedCalls(app)
                 store.prune()
                 store.lead("") // Loads the lead cache off the main thread.
                 if (store.hasUploads()) requestUpload(app)
@@ -194,6 +203,7 @@ internal object Enterprise {
     // ---- After a call ----
 
     fun callEnded(context: Context, details: Call.Details) {
+        AppLogger.i(TAG, "Call ended (state ${details.state}); paired=${isPaired(context)}")
         if (details.hasProperty(Call.Details.PROPERTY_SELF_MANAGED)) return
         val app = context.applicationContext
         if (!isPaired(app)) return
@@ -205,12 +215,91 @@ internal object Enterprise {
         val ended = System.currentTimeMillis()
         scope.launch {
             runCatching { recordCall(app, number, incoming, created, connected, ended, contactName) }
+                .onFailure { AppLogger.w(TAG, "Could not queue the call for the CRM", it) }
         }
     }
 
-    private fun recordCall(app: Context, number: String?, incoming: Boolean, created: Long, connected: Long, ended: Long, contactName: String?) {
-        val account = EnterpriseSession.get(app).account.value ?: return
-        val e164 = EnterpriseRules.normalizePhone(number) ?: return
+    /**
+     * Call end seen through the phone-state broadcast, used when another app (e.g. the OnePlus dialer) is the phone app
+     * and QCaller's call screen never sees the call. The details come from the system call log.
+     */
+    fun callEndedFromPhoneState(context: Context) {
+        val app = context.applicationContext
+        if (!isPaired(app)) return
+        // When QCaller is the phone app, QCallerInCallService reports the call with exact times.
+        if (isDefaultDialer(app)) return
+        val ended = System.currentTimeMillis()
+        AppLogger.i(TAG, "Call ended (phone state)")
+        scope.launch {
+            runCatching {
+                // The phone app writes the call log a moment after the call ends.
+                val call = (1..10).firstNotNullOfOrNull {
+                    delay(1_000)
+                    loggedCalls(app, ended - TimeUnit.HOURS.toMillis(6), ended + TimeUnit.MINUTES.toMillis(1)).firstOrNull()
+                        ?.takeIf { it.date + it.durationSec * 1000 >= ended - TimeUnit.MINUTES.toMillis(3) }
+                } ?: return@runCatching AppLogger.w(TAG, "Call ended but it isn't in the call log; not queued")
+                val connected = if (call.durationSec > 0) ended - call.durationSec * 1000 else 0L
+                recordCall(app, call.number, call.incoming, call.date, connected, ended, call.name)
+            }.onFailure { AppLogger.w(TAG, "Could not queue the call for the CRM", it) }
+        }
+    }
+
+    /**
+     * Queues calls to dialled leads that the call detectors missed (for example made before this version), so every
+     * call started from Today reaches the CRM. Runs on app open; dials are kept for a day.
+     */
+    private fun catchUpDialedCalls(app: Context) {
+        val store = EnterpriseStore.get(app)
+        val now = System.currentTimeMillis()
+        for ((key, at) in store.recentDials(now - TimeUnit.DAYS.toMillis(1))) {
+            val call = loggedCalls(app, at - TimeUnit.MINUTES.toMillis(1), at + TimeUnit.MINUTES.toMillis(10))
+                .firstOrNull { !it.incoming && EnterpriseRules.normalizePhone(it.number)?.let(EnterpriseRules::numberKey) == key }
+                ?: continue
+            // A call that may still be going on is left to the live call-end path.
+            if (now - (call.date + call.durationSec * 1000) < TimeUnit.MINUTES.toMillis(5)) continue
+            if (store.hasCallNear(key, call.date)) continue
+            AppLogger.i(TAG, "Catching up a call to a dialled lead that wasn't queued")
+            val ended = call.date + call.durationSec * 1000
+            recordCall(app, call.number, false, call.date, if (call.durationSec > 0) call.date else 0L, ended, call.name, askRep = false)
+        }
+    }
+
+    private class LoggedCall(val number: String, val incoming: Boolean, val date: Long, val durationSec: Long, val name: String?)
+
+    /** Calls in the system call log that started between [from] and [to], newest first. */
+    private fun loggedCalls(app: Context, from: Long, to: Long): List<LoggedCall> {
+        if (ContextCompat.checkSelfPermission(app, Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED) return emptyList()
+        return app.contentResolver.query(
+            CallLog.Calls.CONTENT_URI,
+            arrayOf(CallLog.Calls.NUMBER, CallLog.Calls.TYPE, CallLog.Calls.DATE, CallLog.Calls.DURATION, CallLog.Calls.CACHED_NAME),
+            "${CallLog.Calls.DATE} BETWEEN ? AND ?",
+            arrayOf(from.toString(), to.toString()),
+            "${CallLog.Calls.DATE} DESC"
+        )?.use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) {
+                    val number = cursor.getString(0)?.takeIf(String::isNotBlank) ?: continue
+                    val incoming = when (cursor.getInt(1)) {
+                        CallLog.Calls.OUTGOING_TYPE -> false
+                        CallLog.Calls.INCOMING_TYPE, CallLog.Calls.MISSED_TYPE, CallLog.Calls.REJECTED_TYPE -> true
+                        else -> continue
+                    }
+                    add(LoggedCall(number, incoming, cursor.getLong(2), cursor.getLong(3), cursor.getString(4)?.takeIf(String::isNotBlank)))
+                }
+            }
+        }.orEmpty()
+    }
+
+    private fun isDefaultDialer(app: Context): Boolean =
+        app.getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_DIALER) == true
+
+    /** [askRep] false (catch-up of old calls): no after-call sheet, and calls that would need the rep's consent are skipped. */
+    private fun recordCall(app: Context, number: String?, incoming: Boolean, created: Long, connected: Long, ended: Long, contactName: String?,
+                           askRep: Boolean = true) {
+        val account = EnterpriseSession.get(app).account.value
+            ?: return AppLogger.w(TAG, "Call ended but there is no paired account yet; not queued")
+        val e164 = EnterpriseRules.normalizePhone(number)
+            ?: return AppLogger.i(TAG, "Call ended with a number that is not a phone number; not queued")
         val key = EnterpriseRules.numberKey(e164)
         val store = EnterpriseStore.get(app)
         val answered = connected > 0
@@ -226,7 +315,8 @@ internal object Enterprise {
             // "leads" policy and the number isn't known locally: the worker asks POST /lookup.
             UploadDecision.Skip -> EnterpriseStore.LOOKUP
         }
-        val sheet = decision != EnterpriseStore.LOOKUP
+        if (!askRep && decision == EnterpriseStore.ASK) return
+        val sheet = askRep && decision != EnterpriseStore.LOOKUP
         val label = cached?.name ?: contactName ?: EnterpriseRules.maskPhone(e164)
         val rowId = store.insertCall(ContentValues().apply {
             put("key", key)
@@ -242,6 +332,7 @@ internal object Enterprise {
             put("sheet", if (sheet) 1 else 0)
         })
         if (rowId <= 0) return // Already queued by the other call detector.
+        AppLogger.i(TAG, "Call queued for the CRM: decision=$decision, lead=${isLead}, answered=$answered, ${duration}s")
         when (decision) {
             EnterpriseStore.UPLOAD -> requestUpload(app, SHEET_GRACE_MILLIS + 5_000)
             EnterpriseStore.LOOKUP -> requestUpload(app, 30_000)
@@ -274,6 +365,7 @@ internal object Enterprise {
         if (current.decision == EnterpriseStore.ASK && answer.sendToCrm == false) {
             // Keep private: nothing at all is sent, not even the call details.
             store.delete(current.rowId)
+            store.forgetDial(current.key) // So the catch-up on app open doesn't queue it again.
         } else {
             store.update(current.rowId, ContentValues().apply {
                 put("sheet", 0)

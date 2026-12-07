@@ -13,6 +13,7 @@ import android.telephony.TelephonyManager
 import com.kitsumed.shizucallrecorder.data.AppPreferences
 import com.kitsumed.shizucallrecorder.data.call.CallDirection
 import com.kitsumed.shizucallrecorder.data.call.RawCallData
+import com.kitsumed.shizucallrecorder.enterprise.Enterprise
 import com.kitsumed.shizucallrecorder.services.RecordingDecisionEngine
 import com.kitsumed.shizucallrecorder.services.recording.RecordingForegroundService
 import com.kitsumed.shizucallrecorder.system.audio.AudioModeResolver
@@ -197,6 +198,8 @@ class PhoneStateSessionManager private constructor(context: Context) {
                 AppLogger.d( "Phone state is now idle (call ended). Sending ending recording service...")
                 RecordingDecisionEngine.getInstance(appContext).endRecordingSession()
                 session.clear()
+                // QCaller Enterprise: queue the call for the CRM (and show its after-call sheet).
+                Enterprise.callEndedFromPhoneState(appContext)
             }
             return
         }
