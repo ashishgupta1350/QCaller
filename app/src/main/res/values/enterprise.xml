@@ -33,6 +33,9 @@
     <!-- Today and lead screen -->
     <string name="enterprise_today">Today</string>
     <string name="enterprise_today_empty">No calls due right now. Pull down to refresh.</string>
+    <string name="enterprise_dial">Dial</string>
+    <string name="enterprise_dial_title">Call a number</string>
+    <string name="enterprise_dial_no_match">No contacts match.</string>
     <string name="enterprise_lead_details">Lead details</string>
     <string name="enterprise_reason_new">New</string>
     <string name="enterprise_reason_retry">Retry</string>

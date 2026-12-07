@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,13 +31,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.automirrored.filled.Backspace
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Dialpad
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -65,6 +72,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -130,6 +139,8 @@ internal fun PhoneScreen(
     val defaultPage = if (options.showRecentsOnOpen) PhonePage.Recents else PhonePage.Keypad
     var page by rememberSaveable { mutableStateOf(if (Enterprise.isPaired(context)) PhonePage.Today else defaultPage) }
     var pendingLeadCall by rememberSaveable { mutableStateOf<String?>(null) }
+    var showDialer by rememberSaveable { mutableStateOf(false) }
+    var dialerNumber by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(crmAccount == null) {
         if (crmAccount == null && page == PhonePage.Today) page = defaultPage
     }
@@ -227,9 +238,17 @@ internal fun PhoneScreen(
         phonePageState.SaveableStateProvider(page.name) {
             when (page) {
                 PhonePage.Today -> crmAccount?.let { account ->
-                    Column {
-                        notice?.let { Text(stringResource(it), Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.error) }
-                        TodayPane(enterprise, account, ::placeLeadCall, enterprise::openLead)
+                    Box(Modifier.fillMaxSize()) {
+                        Column {
+                            notice?.let { Text(stringResource(it), Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.error) }
+                            TodayPane(enterprise, account, ::placeLeadCall, enterprise::openLead)
+                        }
+                        ExtendedFloatingActionButton(
+                            onClick = { notice = null; showDialer = true },
+                            icon = { Icon(Icons.Outlined.Dialpad, null) },
+                            text = { Text(stringResource(R.string.enterprise_dial)) },
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp)
+                        )
                     }
                 }
                 PhonePage.Keypad -> {
@@ -246,6 +265,114 @@ internal fun PhoneScreen(
         }
     }
     crmAccount?.let { account -> LeadDialog(enterprise, account, ::placeLeadCall) }
+    if (showDialer) DialerDialog(
+        number = dialerNumber,
+        onNumber = { dialerNumber = dialable(it) },
+        contacts = if (contactsAccess.first) directory?.getOrNull()?.contacts.orEmpty() else emptyList(),
+        onAllowContacts = contactsAccess.second.takeUnless { contactsAccess.first },
+        notice = notice,
+        onSpeedDial = { digit ->
+            val entry = options.speedDial(digit)
+            if (entry == null) { showDialer = false; onSpeedDialSettings() } else placeCall(dialable(entry.number))
+        },
+        onCall = { target ->
+            showDialer = false
+            dialerNumber = ""
+            placeCall(target)
+        },
+        onDismiss = { showDialer = false }
+    )
+}
+
+/** Today's dialer: search contacts by name or number, or type a number on the keypad. */
+@Composable
+private fun DialerDialog(
+    number: String,
+    onNumber: (String) -> Unit,
+    contacts: List<ContactNumber>,
+    onAllowContacts: (() -> Unit)?,
+    notice: Int?,
+    onSpeedDial: (Int) -> Unit,
+    onCall: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val region = remember(context) { phoneRegion(context) }
+    var query by rememberSaveable { mutableStateOf("") }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            Modifier.padding(horizontal = 12.dp).widthIn(max = 680.dp).fillMaxWidth().fillMaxHeight(0.92f),
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh
+        ) {
+            Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.enterprise_dial_title), Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+                    IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, stringResource(R.string.general_close)) }
+                }
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                    singleLine = true,
+                    placeholder = { Text(stringResource(R.string.contact_search_hint)) },
+                    leadingIcon = { Icon(Icons.Outlined.Search, null) },
+                    trailingIcon = if (query.isEmpty()) null else ({
+                        IconButton(onClick = { query = "" }) { Icon(Icons.Outlined.Close, stringResource(R.string.general_close)) }
+                    }),
+                    shape = CircleShape
+                )
+                onAllowContacts?.let { allow ->
+                    TextButton(onClick = allow, modifier = Modifier.padding(horizontal = 8.dp)) { Text(stringResource(R.string.phone_allow_contacts)) }
+                }
+                if (query.isNotBlank()) {
+                    val results by produceState(emptyList<ContactNumber>(), contacts, query) {
+                        value = withContext(Dispatchers.Default) { searchContacts(contacts, query) }
+                    }
+                    if (results.isEmpty()) Text(stringResource(R.string.enterprise_dial_no_match), Modifier.padding(horizontal = 20.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
+                        items(results, key = ContactNumber::id) { contact ->
+                            ListItem(
+                                modifier = Modifier.clip(MaterialTheme.shapes.large).clickable { onCall(dialable(contact.number)) },
+                                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                                headlineContent = { Text(contact.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                supportingContent = { Text(displayPhoneNumber(contact.number, region), maxLines = 1) },
+                                trailingContent = { Icon(Icons.Default.Call, stringResource(R.string.phone_call), tint = MaterialTheme.colorScheme.primary) }
+                            )
+                        }
+                    }
+                } else {
+                    KeypadPane(number, onNumber, { onCall(number) }, notice, contacts, onSpeedDial)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Contacts whose name contains the query, or whose number contains its digits (3 or more). Names that start with the
+ * query come first, then names with a word that starts with it, then the rest.
+ */
+private fun searchContacts(contacts: List<ContactNumber>, query: String): List<ContactNumber> {
+    val text = query.trim()
+    val digits = text.filter(Char::isDigit)
+    return contacts.asSequence()
+        .mapNotNull { contact ->
+            val rank = when {
+                contact.name.startsWith(text, ignoreCase = true) -> 0
+                contact.name.split(' ').any { it.startsWith(text, ignoreCase = true) } -> 1
+                contact.name.contains(text, ignoreCase = true) -> 2
+                digits.length >= 3 && contact.number.filter(Char::isDigit).contains(digits) -> 3
+                else -> return@mapNotNull null
+            }
+            contact to rank
+        }
+        .sortedBy { it.second }
+        .map { it.first }
+        .distinctBy { it.contactId to it.number.filter(Char::isDigit).takeLast(10) }
+        .take(60)
+        .toList()
 }
 
 private val keypad = listOf(

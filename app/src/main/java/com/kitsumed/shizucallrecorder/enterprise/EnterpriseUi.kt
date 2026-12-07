@@ -239,7 +239,7 @@ internal fun TodayPane(
     LaunchedEffect(Unit) { if (!state.loaded) viewModel.refreshToday() }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (state.loaded) viewModel.refreshToday() }
     PullToRefreshBox(isRefreshing = state.loading, onRefresh = viewModel::refreshToday, modifier = Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             state.error?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
             if (state.items.isEmpty()) item {
