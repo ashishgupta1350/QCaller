@@ -10,6 +10,7 @@ package com.kitsumed.shizucallrecorder.onboarding
 
 import android.Manifest
 import android.content.Context
+import com.kitsumed.shizucallrecorder.BuildConfig
 import com.kitsumed.shizucallrecorder.data.AppPreferences
 import com.kitsumed.shizucallrecorder.integrations.shizuku.ShizukuConnectionManager
 import com.kitsumed.shizucallrecorder.services.callDetection.CallDetectionMode
@@ -79,9 +80,9 @@ object OnboardingStatus {
      */
     fun getStatus(context: Context, preferences: AppPreferences): Status {
         val currentCallDetectionMode = preferences.getCallDetectionMode()
-        val shizukuAvailable = ShizukuConnectionManager.isAvailable()
-        val shizukuAllowed = ShizukuConnectionManager.hasPermission(context)
-        val managedRecorderConfigured = preferences.isShizukuAutoManageEnabled() &&
+        val shizukuAvailable = BuildConfig.LOCAL_CALL_CAPTURE && ShizukuConnectionManager.isAvailable()
+        val shizukuAllowed = BuildConfig.LOCAL_CALL_CAPTURE && ShizukuConnectionManager.hasPermission(context)
+        val managedRecorderConfigured = BuildConfig.LOCAL_CALL_CAPTURE && preferences.isShizukuAutoManageEnabled() &&
             preferences.getShizukuAuthKey().isNotBlank() &&
             ShizukuConnectionManager.getPackageName(context) != null
 
@@ -104,8 +105,8 @@ object OnboardingStatus {
             callDetectionModeGrantedPermissions = currentModeDynamicallyGrantedList,
             audioCaptureAvailable = !shizukuAvailable || !shizukuAllowed ||
                 ShizukuConnectionManager.checkServerPermission(Manifest.permission.CAPTURE_AUDIO_OUTPUT),
-            microphoneGranted = PermissionChecks.hasMicrophonePermission(context),
-            recordingSwitchEnabled = CallRecordingAccessibilityService.isEnabled(context)
+            microphoneGranted = BuildConfig.LOCAL_CALL_CAPTURE && PermissionChecks.hasMicrophonePermission(context),
+            recordingSwitchEnabled = BuildConfig.LOCAL_CALL_CAPTURE && CallRecordingAccessibilityService.isEnabled(context)
         )
     }
 }

@@ -19,6 +19,7 @@ import com.kitsumed.shizucallrecorder.data.recording.RecordingCodec
 import com.kitsumed.shizucallrecorder.data.recording.RecordingSource
 import com.kitsumed.shizucallrecorder.services.callDetection.CallDetectionMode
 import com.kitsumed.shizucallrecorder.utils.AppLogger
+import java.io.File
 
 /**
  * AppPreferences wraps [android.content.SharedPreferences] to provide typed access to all
@@ -199,6 +200,22 @@ class AppPreferences(context: Context) {
     fun isFirstSetupFinished() = getBoolean(Key.FIRST_SETUP_FINISHED, false)
 
     fun finishFirstSetup() = setBoolean(Key.FIRST_SETUP_FINISHED, true)
+
+    /**
+     * Android's backup brings these settings to a new phone or a reinstall, but not the phone-app role, permissions
+     * and folder access they stand for. Runs setup again there and forgets folders that can't be opened.
+     */
+    fun repeatSetupAfterRestore(context: Context) {
+        val marker = File(context.noBackupFilesDir, "installed")
+        if (marker.exists()) return
+        val app = context.packageManager.getPackageInfo(context.packageName, 0)
+        if (app.firstInstallTime == app.lastUpdateTime && isFirstSetupFinished()) prefs.edit(commit = true) {
+            remove(Key.FIRST_SETUP_FINISHED.id)
+            remove(Key.RECORDING_FOLDER_URI.id)
+            remove(Key.PHONE_RECORDINGS_URI.id)
+        }
+        marker.createNewFile()
+    }
 
     /** Whether existing users were already shown the built-in recorder setup once. */
     fun isBuiltInRecorderPrompted() = getBoolean(Key.BUILT_IN_RECORDER_PROMPTED, false)

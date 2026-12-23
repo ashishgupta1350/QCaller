@@ -21,6 +21,8 @@ internal data class EnterpriseSettings(
     val companyName: String?,
     val policy: UploadPolicy,
     val repsSeeScores: Boolean,
+    /** A marketing agency reads the buyer fields as its client's budget, services and business. */
+    val agency: Boolean,
     val stages: List<StageOption>
 ) {
     fun stageLabel(id: String?): String? = id?.let { stage -> stages.firstOrNull { it.id == stage }?.label ?: stage }
@@ -33,6 +35,7 @@ internal data class EnterpriseSettings(
                 companyName = me.optJSONObject("company")?.optString("name")?.takeIf(String::isNotBlank),
                 policy = UploadPolicy.parse(settings?.optString("upload_policy")),
                 repsSeeScores = settings?.optBoolean("reps_see_scores", false) == true,
+                agency = settings?.optString("business_type") == "agency",
                 stages = List(stages?.length() ?: 0) { stages!!.getJSONObject(it) }.mapNotNull { stage ->
                     val id = stage.optString("id").takeIf(String::isNotBlank) ?: return@mapNotNull null
                     StageOption(id, stage.optString("label").ifBlank { stage.optString("default_label").ifBlank { id } })
@@ -56,9 +59,26 @@ internal data class EnterpriseAccount(
 internal class EnterpriseSession private constructor(context: Context) {
     private val app = context.applicationContext
     private val preferences = app.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+    // Pairing and unpairing clear the account preferences. Keep the user's switch independent.
+    private val options = app.getSharedPreferences("crm_options", Context.MODE_PRIVATE)
+    private val enabledState = MutableStateFlow(options.getBoolean("enabled", false))
+    val enabled = enabledState.asStateFlow()
+    fun acceptsCall(start: Long): Boolean = enabled.value && start >= options.getLong("enabled_since", 0L)
     private val tokens = EnterpriseTokenStore(app)
     private val accountState = MutableStateFlow(readAccount())
-    private val unpairedState = MutableStateFlow(preferences.getBoolean(UNPAIRED_NOTICE, false))
+    private val unpairedState = MutableStateFlow(enabled.value && preferences.getBoolean(UNPAIRED_NOTICE, false))
+
+    @Synchronized
+    fun setEnabled(value: Boolean) {
+        if (enabled.value == value) return
+        options.edit().putBoolean("enabled", value).apply {
+            if (value) putLong("enabled_since", System.currentTimeMillis())
+        }.apply()
+        enabledState.value = value
+        accountState.value = readAccount()
+        unpairedState.value = value && preferences.getBoolean(UNPAIRED_NOTICE, false)
+        if (value) Enterprise.appOpened(app) else Enterprise.cancelBackgroundWork(app)
+    }
 
     val account: StateFlow<EnterpriseAccount?> = accountState.asStateFlow()
     /** True after the server rejected the token, until the phone is paired again or the notice is dismissed. */
@@ -97,6 +117,20 @@ internal class EnterpriseSession private constructor(context: Context) {
         get() = preferences.getLong(NOTIFICATIONS_SINCE, 0)
         set(value) = preferences.edit().putLong(NOTIFICATIONS_SINCE, value).apply()
 
+    /** Where the CRM last heard it can push to; cleared with the pairing. */
+    var pushAddress: String?
+        get() = preferences.getString(PUSH_ADDRESS, null)
+        set(value) = preferences.edit().putString(PUSH_ADDRESS, value).apply()
+
+    val pushConfig: PushConfig?
+        get() {
+            if (!isPaired) return null
+            val push = preferences.getString(ME, null)?.let { runCatching { JSONObject(it).optJSONObject("push") }.getOrNull() } ?: return null
+            fun value(name: String) = push.optString(name).takeIf(String::isNotBlank)
+            return PushConfig(value("project_id") ?: return null, value("sender_id") ?: return null,
+                value("app_id") ?: return null, value("api_key") ?: return null)
+        }
+
     /** Forgets the token and everything the CRM sent. [byServer] shows "This phone was unpaired". */
     @Synchronized
     fun forget(byServer: Boolean) {
@@ -113,6 +147,7 @@ internal class EnterpriseSession private constructor(context: Context) {
     }
 
     private fun readAccount(): EnterpriseAccount? {
+        if (!enabled.value) return null
         val server = preferences.getString(SERVER, null) ?: return null
         if (!tokens.exists()) return null
         val settings = preferences.getString(ME, null)?.let { runCatching { EnterpriseSettings.parse(JSONObject(it)) }.getOrNull() }
@@ -131,6 +166,7 @@ internal class EnterpriseSession private constructor(context: Context) {
         private const val ROLE = "role"
         private const val ME = "me"
         private const val NOTIFICATIONS_SINCE = "notifications_since"
+        private const val PUSH_ADDRESS = "push_address"
         private const val UNPAIRED_NOTICE = "unpaired_notice"
 
         @Volatile

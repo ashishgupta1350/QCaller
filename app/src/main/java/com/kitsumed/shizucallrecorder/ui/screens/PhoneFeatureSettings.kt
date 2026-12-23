@@ -47,6 +47,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.kitsumed.shizucallrecorder.BuildConfig
 import com.kitsumed.shizucallrecorder.R
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kitsumed.shizucallrecorder.data.AppPreferences
@@ -70,9 +71,14 @@ internal fun SettingsOverview(
         defaultPhone = context.isDefaultPhoneApp()
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { defaultPhone = context.isDefaultPhoneApp() }
-    val company by remember(context) { EnterpriseSession.get(context).account }.collectAsStateWithLifecycle()
+    val session = remember(context) { EnterpriseSession.get(context) }
+    val company by session.account.collectAsStateWithLifecycle()
+    val crmEnabled by session.enabled.collectAsStateWithLifecycle()
     SettingsList {
         PreferenceGroup {
+            RecordingSwitch(R.string.phone_crm_toggle, crmEnabled, session::setEnabled)
+            if (!crmEnabled) return@PreferenceGroup
+            SettingsDivider()
             val paired = company
             SettingsLink(stringResource(R.string.enterprise_company_title),
                 if (paired != null) stringResource(R.string.enterprise_company_summary_paired,
@@ -118,8 +124,10 @@ internal fun SettingsOverview(
             }
         }
         PreferenceGroup {
-            SettingsLink(R.string.settings_edge_lighting) { onNavigate(ArchiveSettingsPage.Lighting) }
-            SettingsDivider()
+            if (BuildConfig.LOCAL_CALL_CAPTURE) {
+                SettingsLink(R.string.settings_edge_lighting) { onNavigate(ArchiveSettingsPage.Lighting) }
+                SettingsDivider()
+            }
             SettingsLink(R.string.settings_more) { onNavigate(ArchiveSettingsPage.More) }
         }
         PreferenceGroup {
@@ -164,6 +172,7 @@ internal fun CarrierSettings() {
 
 @Composable
 internal fun LightingSettings() {
+    if (!BuildConfig.LOCAL_CALL_CAPTURE) return
     val context = LocalContext.current
     val options = remember(context) { PhoneOptions(context) }
     var enabled by remember { mutableStateOf(options.edgeLightingEnabled) }

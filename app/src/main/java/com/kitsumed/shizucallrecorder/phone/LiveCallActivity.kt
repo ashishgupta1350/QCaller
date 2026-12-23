@@ -335,8 +335,9 @@ class LiveCallActivity : AppCompatActivity() {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.weight(1f)) {
                 // Always usable during a call: with two or more routes show the list, otherwise toggle speaker.
+                // Names where the sound is going, so a call playing on forgotten earbuds isn't mistaken for a silent one.
                 CallTool(R.string.call_audio, Icons.AutoMirrored.Outlined.VolumeUp, Modifier.fillMaxWidth(),
-                    selected = showRoutes, compact = compact) {
+                    selected = showRoutes || audio.awayFromEar, compact = compact, detail = audio.route) {
                     if (audio.routes.size >= 2) showRoutes = true else PhoneCalls.service?.toggleSpeaker()
                 }
                 DropdownMenu(expanded = showRoutes, onDismissRequest = { showRoutes = false }) {
@@ -459,11 +460,12 @@ class LiveCallActivity : AppCompatActivity() {
         val telecom = getSystemService(TelecomManager::class.java)
         val accounts by produceState(emptyList<Pair<PhoneAccountHandle, String>>(), call.id) {
             value = withContext(Dispatchers.IO) {
-                runCatching {
-                    telecom.callCapablePhoneAccounts.map { handle ->
-                        handle to (telecom.getPhoneAccount(handle)?.label?.toString() ?: getString(R.string.settings_sim))
-                    }
-                }.getOrDefault(emptyList())
+                // The call itself lists the SIMs it can use when the phone-state permission is off.
+                val handles = runCatching { telecom.callCapablePhoneAccounts }.getOrNull().orEmpty()
+                    .ifEmpty { PhoneCalls.service?.selectableAccounts(call.id).orEmpty() }
+                handles.map { handle ->
+                    handle to (runCatching { telecom.getPhoneAccount(handle)?.label?.toString() }.getOrNull() ?: getString(R.string.settings_sim))
+                }
             }
         }
         Text(stringResource(R.string.call_choose_sim), style = MaterialTheme.typography.titleMedium)
@@ -549,6 +551,7 @@ private fun CallTool(
     selected: Boolean = false,
     compact: Boolean = false,
     recording: Boolean = false,
+    detail: String? = null,
     onClick: () -> Unit
 ) {
     val background = when {
@@ -567,7 +570,8 @@ private fun CallTool(
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Icon(icon, null, Modifier.size(22.dp))
             Spacer(Modifier.height(4.dp))
-            Text(stringResource(label), style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+            Text(detail ?: stringResource(label), style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center,
+                maxLines = if (detail == null) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

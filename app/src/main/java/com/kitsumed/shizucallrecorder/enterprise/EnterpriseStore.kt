@@ -30,6 +30,8 @@ internal data class QueuedCall(
     val note: String?,
     val stage: String?,
     val lostReason: String?,
+    val budget: String?,
+    val configuration: String?,
     val followUpAt: Long?,
     val followUpSet: Boolean,
     val crmCallId: String?,
@@ -40,13 +42,17 @@ internal data class QueuedCall(
     val recordingDone: Boolean,
     val noteSent: Boolean,
     val stageSent: Boolean,
-    val followUpSent: Boolean
+    val followUpSent: Boolean,
+    val requirementsSent: Boolean
 ) {
     val targetLead: String? get() = crmLeadId ?: leadId
+    val hasPendingDetails: Boolean
+        get() = (stage != null && !stageSent) || (followUpSet && !followUpSent) ||
+            ((budget != null || configuration != null) && !requirementsSent)
 }
 
 internal class EnterpriseStore private constructor(context: Context) :
-    SQLiteOpenHelper(context, "enterprise.db", null, 1) {
+    SQLiteOpenHelper(context, "enterprise.db", null, 2) {
 
     val revisions = MutableStateFlow(0)
     private val leads = ConcurrentHashMap<String, CachedLead>()
@@ -62,6 +68,7 @@ internal class EnterpriseStore private constructor(context: Context) :
                 ended_at INTEGER NOT NULL, duration_sec INTEGER NOT NULL, answered INTEGER NOT NULL, lead_id TEXT,
                 label TEXT NOT NULL, contact_name TEXT, decision INTEGER NOT NULL, sheet INTEGER NOT NULL,
                 note TEXT, stage TEXT, lost_reason TEXT, followup_at INTEGER, followup_set INTEGER NOT NULL DEFAULT 0,
+                budget TEXT, configuration TEXT, requirements_sent INTEGER NOT NULL DEFAULT 0,
                 crm_call_id TEXT, crm_lead_id TEXT, upload INTEGER NOT NULL DEFAULT 0, recording_id TEXT, recording_uri TEXT,
                 recording_done INTEGER NOT NULL DEFAULT 0, note_sent INTEGER NOT NULL DEFAULT 0,
                 stage_sent INTEGER NOT NULL DEFAULT 0, followup_sent INTEGER NOT NULL DEFAULT 0, error TEXT,
@@ -70,7 +77,13 @@ internal class EnterpriseStore private constructor(context: Context) :
         """.trimIndent())
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, from: Int, to: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, from: Int, to: Int) {
+        if (from < 2) {
+            db.execSQL("ALTER TABLE calls ADD COLUMN budget TEXT")
+            db.execSQL("ALTER TABLE calls ADD COLUMN configuration TEXT")
+            db.execSQL("ALTER TABLE calls ADD COLUMN requirements_sent INTEGER NOT NULL DEFAULT 0")
+        }
+    }
 
     // ---- Lead cache (masking and upload policy) ----
 
@@ -185,6 +198,11 @@ internal class EnterpriseStore private constructor(context: Context) :
         arrayOf(call.key, call.direction, call.startedAt.toString(), (call.endedAt + TimeUnit.MINUTES.toMillis(5)).toString())
     ).use { if (it.moveToFirst()) it.getString(0) to it.getString(1) else null }
 
+    /** Recordings already attached to a call other than [rowId]. */
+    fun usedRecordings(rowId: Long): Set<String> = readableDatabase.rawQuery(
+        "SELECT recording_id FROM calls WHERE recording_id IS NOT NULL AND id != ?", arrayOf(rowId.toString())
+    ).use { cursor -> buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) } }
+
     /** True when this recording went (or is going) to the CRM, so QCaller must not transcribe it on the phone. */
     fun isSentToCrm(identity: String): Boolean {
         val decisions = "($UPLOAD, $DONE)"
@@ -209,8 +227,9 @@ internal class EnterpriseStore private constructor(context: Context) :
 
     fun call(rowId: Long): QueuedCall? = query("id = ?", arrayOf(rowId.toString()))
 
-    /** The oldest call whose after-call sheet the rep hasn't answered yet. */
-    fun pendingSheet(): QueuedCall? = query("sheet = 1 AND decision IN ($ASK, $UPLOAD, $DONE)", null)
+    /** The oldest call whose after-call sheet the rep hasn't answered yet, leaving out the [hidden] ones. */
+    fun pendingSheet(hidden: Set<Long> = emptySet()): QueuedCall? =
+        query("sheet = 1 AND decision IN ($ASK, $UPLOAD, $DONE) AND id NOT IN (${hidden.joinToString(",")})", null)
 
     fun nextUpload(after: Long): QueuedCall? = query("decision IN ($UPLOAD, $LOOKUP) AND id > ?", arrayOf(after.toString()))
 
@@ -270,11 +289,12 @@ internal class EnterpriseStore private constructor(context: Context) :
             answered = flag("answered"), leadId = text("lead_id"), label = text("label").orEmpty(),
             contactName = text("contact_name"), decision = long("decision").toInt(), sheet = flag("sheet"),
             note = text("note"), stage = text("stage"), lostReason = text("lost_reason"),
+            budget = text("budget"), configuration = text("configuration"),
             followUpAt = getColumnIndexOrThrow("followup_at").let { if (isNull(it)) null else getLong(it) },
             followUpSet = flag("followup_set"), crmCallId = text("crm_call_id"), crmLeadId = text("crm_lead_id"),
             upload = flag("upload"), recordingId = text("recording_id"), recordingUri = text("recording_uri"),
             recordingDone = flag("recording_done"), noteSent = flag("note_sent"), stageSent = flag("stage_sent"),
-            followUpSent = flag("followup_sent")
+            followUpSent = flag("followup_sent"), requirementsSent = flag("requirements_sent")
         )
     }
 

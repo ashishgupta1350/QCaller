@@ -27,7 +27,6 @@ import com.kitsumed.shizucallrecorder.utils.AppLogger
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import rikka.shizuku.Shizuku
-import rikka.shizuku.ShizukuProvider
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.time.Duration
@@ -51,6 +50,8 @@ class ShizukuConnectionManager(
 ) {
 
     companion object {
+        private const val SHIZUKU_PERMISSION = "moe.shizuku.manager.permission.API_V23"
+
         /**
          * This permission code is used to identify the permission request when the user responds to the diaAppLogger. It can be any unique integer.
          */
@@ -87,7 +88,7 @@ class ShizukuConnectionManager(
                         AppLogger.v( "Cannot check permission via Shizuku API. Context is null, will not perform potentially out-of-sync Android permission check fallback. High probability of being the intended behavior, but might not.")
                         return false
                     }
-                    return context.checkSelfPermission(ShizukuProvider.PERMISSION) == PackageManager.PERMISSION_GRANTED
+                    return context.checkSelfPermission(SHIZUKU_PERMISSION) == PackageManager.PERMISSION_GRANTED
                 }
             } catch (e: Exception) {
                 AppLogger.e( "Error while checking Shizuku permission", e)
@@ -143,7 +144,7 @@ class ShizukuConnectionManager(
          */
         fun getPackageName(context: Context): String? {
             return runCatching {
-                context.packageManager.getPermissionInfo(ShizukuProvider.PERMISSION, 0)
+                context.packageManager.getPermissionInfo(SHIZUKU_PERMISSION, 0)
             }.getOrNull()?.packageName
         }
 

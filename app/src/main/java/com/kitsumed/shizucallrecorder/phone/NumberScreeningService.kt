@@ -72,11 +72,12 @@ class NumberScreeningService : CallScreeningService() {
                 .setSkipCallLog(false)
                 .setSkipNotification(false)
                 .build()
+            // Answer Android first: nothing below may delay or lose the reply that lets the call ring.
+            respondToCall(callDetails, response)
             val lead = Enterprise.identity(this, number)
             val identity = CallerIdentity(lead?.name ?: contact?.name, number, risk, spam?.description, lead?.masked)
             val defaultPhone = isDefaultPhoneApp()
             if (defaultPhone && options.callerIdEnabled && !blocked) CallerIdBanner.rememberCaller(identity)
-            respondToCall(callDetails, response)
             val overlayShown = options.callerIdEnabled && !defaultPhone && CallerIdBanner.show(this, identity)
             if (!blocked && !silence && options.edgeLightingEnabled) {
                 IncomingEdgeLighting.show(this, options.edgeColor, if (overlayShown) 0.20f else 0.72f)

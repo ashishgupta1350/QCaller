@@ -11,29 +11,38 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.CallLog
 import android.telecom.Call
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import androidx.work.workDataOf
 import com.kitsumed.shizucallrecorder.MainActivity
 import com.kitsumed.shizucallrecorder.R
 import com.kitsumed.shizucallrecorder.data.call.CallDirection
 import com.kitsumed.shizucallrecorder.system.storage.RecordingStorage
 import com.kitsumed.shizucallrecorder.utils.AppLogger
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -46,6 +55,8 @@ internal data class AfterCallAnswer(
     val answered: Boolean,
     val stage: String?,
     val lostReason: String?,
+    val budget: String?,
+    val configuration: String?,
     val followUpSet: Boolean,
     val followUpAt: Long?,
     val note: String?
@@ -66,13 +77,21 @@ internal object Enterprise {
     private const val POLL_WORK = "qcaller-crm-poll"
     private const val POLL_NOW_WORK = "qcaller-crm-poll-now"
     private const val UPDATES_CHANNEL = "crm_updates"
+    private const val NEW_LEAD_CHANNEL = "crm_new_leads"
     private const val AFTER_CALL_CHANNEL = "crm_after_call"
+    private const val FOLLOW_UP_CHANNEL = "crm_follow_up"
     private const val AFTER_CALL_NOTIFICATION = 5120
     private const val UNPAIRED_NOTIFICATION = 5121
     private const val NOTIFICATION_TAG = "crm"
     private const val TAG = "Enterprise"
     /** Gives the rep time to answer the after-call sheet before an automatic upload. */
     val SHEET_GRACE_MILLIS = TimeUnit.MINUTES.toMillis(2)
+
+    private const val CALL_STARTED = "started"
+    private const val CALL_HANDLED = "handled"
+    private val callEndLock = Mutex()
+    /** Counts taps on the after-call notification, which bring back sheets the rep had closed. */
+    val sheetRequests = MutableStateFlow(0)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val online = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
@@ -81,12 +100,19 @@ internal object Enterprise {
 
     // ---- Pairing ----
 
+    /** Runs to the end even if the screen closes: the code works once, so a half-finished pairing couldn't be repeated. */
     suspend fun pair(context: Context, link: PairLink) {
         val app = context.applicationContext
+        scope.async { claimPairing(app, link) }.await()
+    }
+
+    private suspend fun claimPairing(app: Context, link: PairLink) {
+        check(EnterpriseSession.get(app).enabled.value)
         val claim = EnterpriseApi.forPairing(app, link.server).claim(link.code)
         val token = claim.optString("token").takeIf(String::isNotBlank) ?: throw EnterpriseApi.Failure(null)
         withContext(Dispatchers.IO) {
             EnterpriseStore.get(app).clear()
+            FollowUpReminders.reset(app)
             EnterpriseSession.get(app).paired(link.server, token, claim.optJSONObject("user") ?: org.json.JSONObject())
         }
         runCatching { refreshMe(app) }
@@ -115,7 +141,13 @@ internal object Enterprise {
 
     private fun forget(app: Context, byServer: Boolean) {
         EnterpriseSession.get(app).forget(byServer)
+        FollowUpReminders.reset(app)
         runCatching { EnterpriseStore.get(app).clear() }
+        cancelBackgroundWork(app)
+    }
+
+    fun cancelBackgroundWork(app: Context) {
+        FollowUpReminders.pause(app)
         val manager = WorkManager.getInstance(app)
         listOf(UPLOAD_WORK, UPLOAD_LATER_WORK, POLL_WORK, POLL_NOW_WORK).forEach { manager.cancelUniqueWork(it) }
         app.getSystemService(NotificationManager::class.java)?.cancel(AFTER_CALL_NOTIFICATION)
@@ -126,6 +158,7 @@ internal object Enterprise {
         val app = context.applicationContext
         if (!isPaired(app)) return
         schedulePolling(app)
+        FollowUpReminders.restore(app)
         pollNow(app)
         scope.launch {
             runCatching {
@@ -144,9 +177,14 @@ internal object Enterprise {
         WorkManager.getInstance(app).enqueueUniquePeriodicWork(POLL_WORK, ExistingPeriodicWorkPolicy.KEEP, periodic)
     }
 
-    private fun pollNow(app: Context) {
+    internal fun pollNow(app: Context, replace: Boolean = false) {
         val request = OneTimeWorkRequestBuilder<EnterprisePollWorker>().setConstraints(online).build()
-        WorkManager.getInstance(app).enqueueUniqueWork(POLL_NOW_WORK, ExistingWorkPolicy.KEEP, request)
+        WorkManager.getInstance(app).enqueueUniqueWork(POLL_NOW_WORK, if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, request)
+    }
+
+    fun followUpChanged(context: Context, leadId: String) {
+        FollowUpReminders.dropLead(context, leadId)
+        if (FollowUpReminders.enabled(context)) pollNow(context.applicationContext, replace = true)
     }
 
     fun requestUpload(context: Context, delayMillis: Long = 0) {
@@ -158,7 +196,14 @@ internal object Enterprise {
             builder.setInitialDelay(delayMillis, TimeUnit.MILLISECONDS)
             WorkManager.getInstance(app).enqueueUniqueWork(UPLOAD_LATER_WORK, ExistingWorkPolicy.REPLACE, builder.build())
         } else {
-            WorkManager.getInstance(app).enqueueUniqueWork(UPLOAD_WORK, ExistingWorkPolicy.APPEND_OR_REPLACE, builder.build())
+            // Appending behind a run that waits to retry would wait with it (up to hours), so only a live run is appended to.
+            scope.launch {
+                val manager = WorkManager.getInstance(app)
+                val running = runCatching { manager.getWorkInfosForUniqueWork(UPLOAD_WORK).get().any { it.state == WorkInfo.State.RUNNING } }
+                    .getOrDefault(true)
+                manager.enqueueUniqueWork(UPLOAD_WORK,
+                    if (running) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE, builder.build())
+            }
         }
     }
 
@@ -203,7 +248,7 @@ internal object Enterprise {
     // ---- After a call ----
 
     fun callEnded(context: Context, details: Call.Details) {
-        AppLogger.i(TAG, "Call ended (state ${details.state}); paired=${isPaired(context)}")
+        AppLogger.i(TAG, "Call ended (state ${if (Build.VERSION.SDK_INT >= 31) details.state else "unknown"}); paired=${isPaired(context)}")
         if (details.hasProperty(Call.Details.PROPERTY_SELF_MANAGED)) return
         val app = context.applicationContext
         if (!isPaired(app)) return
@@ -219,28 +264,71 @@ internal object Enterprise {
         }
     }
 
+    /** Remembers on disk that a call is going on: Android may close QCaller before the call ends. */
+    fun callStartedFromPhoneState(context: Context) {
+        val now = System.currentTimeMillis()
+        val session = phoneSession(context)
+        if (now - session.getLong(CALL_STARTED, 0) > TimeUnit.HOURS.toMillis(6)) session.edit(commit = true) { putLong(CALL_STARTED, now) }
+    }
+
+    private fun phoneSession(context: Context) = context.getSharedPreferences("phone_call_session", Context.MODE_PRIVATE)
+
     /**
      * Call end seen through the phone-state broadcast, used when another app (e.g. the OnePlus dialer) is the phone app
      * and QCaller's call screen never sees the call. The details come from the system call log.
      */
     fun callEndedFromPhoneState(context: Context) {
         val app = context.applicationContext
+        val started = phoneSession(app).getLong(CALL_STARTED, 0)
+        if (started == 0L) return // The end was already handled: Android repeats this broadcast.
+        phoneSession(app).edit(commit = true) { remove(CALL_STARTED) }
         if (!isPaired(app)) return
         // When QCaller is the phone app, QCallerInCallService reports the call with exact times.
         if (isDefaultDialer(app)) return
         val ended = System.currentTimeMillis()
         AppLogger.i(TAG, "Call ended (phone state)")
-        scope.launch {
-            runCatching {
-                // The phone app writes the call log a moment after the call ends.
-                val call = (1..10).firstNotNullOfOrNull {
-                    delay(1_000)
-                    loggedCalls(app, ended - TimeUnit.HOURS.toMillis(6), ended + TimeUnit.MINUTES.toMillis(1)).firstOrNull()
-                        ?.takeIf { it.date + it.durationSec * 1000 >= ended - TimeUnit.MINUTES.toMillis(3) }
-                } ?: return@runCatching AppLogger.w(TAG, "Call ended but it isn't in the call log; not queued")
-                val connected = if (call.durationSec > 0) ended - call.durationSec * 1000 else 0L
-                recordCall(app, call.number, call.incoming, call.date, connected, ended, call.name)
-            }.onFailure { AppLogger.w(TAG, "Could not queue the call for the CRM", it) }
+        val manager = WorkManager.getInstance(app)
+        val backup = "qcaller-crm-call-end-$ended"
+        manager.enqueueUniqueWork(backup, ExistingWorkPolicy.KEEP, OneTimeWorkRequestBuilder<CallEndWorker>()
+            .setInitialDelay(30, TimeUnit.SECONDS)
+            .setInputData(workDataOf(CallEndWorker.STARTED to started, CallEndWorker.ENDED to ended)).build())
+        scope.launch { if (queueLoggedCalls(app, started, ended)) manager.cancelUniqueWork(backup) }
+    }
+
+    /**
+     * Queues every call of one busy period of the phone ([started] to [ended]) from the system call log, so a second
+     * caller ringing in doesn't hide the first call. Returns false when the log had nothing to queue.
+     */
+    suspend fun queueLoggedCalls(app: Context, started: Long, ended: Long): Boolean = callEndLock.withLock {
+        try {
+            // Calls handled earlier stay out: the rep may have chosen to keep them private.
+            val from = maxOf(started - TimeUnit.SECONDS.toMillis(30), phoneSession(app).getLong(CALL_HANDLED, 0) + 1)
+            fun logged() = loggedCalls(app, from, ended + TimeUnit.MINUTES.toMillis(1))
+            // The phone app writes the call log a moment after the call ends, one call at a time.
+            var calls = emptyList<LoggedCall>()
+            for (attempt in 1..10) {
+                delay(1_000)
+                if (logged().isEmpty()) continue
+                delay(1_500)
+                calls = logged().sortedBy { it.date }
+                break
+            }
+            if (calls.isEmpty()) {
+                AppLogger.w(TAG, "Call ended but it isn't in the call log; not queued")
+                return@withLock false
+            }
+            val ends = EnterpriseRules.endTimes(calls.map { it.date to it.durationSec }, ended)
+            calls.zip(ends).forEach { (call, end) ->
+                val connected = if (call.durationSec > 0) end - call.durationSec * 1000 else 0L
+                recordCall(app, call.number, call.incoming, call.date, connected, end, call.name)
+            }
+            phoneSession(app).edit(commit = true) { putLong(CALL_HANDLED, calls.last().date) }
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            AppLogger.w(TAG, "Could not queue the call for the CRM", error)
+            false
         }
     }
 
@@ -296,7 +384,9 @@ internal object Enterprise {
     /** [askRep] false (catch-up of old calls): no after-call sheet, and calls that would need the rep's consent are skipped. */
     private fun recordCall(app: Context, number: String?, incoming: Boolean, created: Long, connected: Long, ended: Long, contactName: String?,
                            askRep: Boolean = true) {
-        val account = EnterpriseSession.get(app).account.value
+        val session = EnterpriseSession.get(app)
+        if (!session.acceptsCall(created)) return
+        val account = session.account.value
             ?: return AppLogger.w(TAG, "Call ended but there is no paired account yet; not queued")
         val e164 = EnterpriseRules.normalizePhone(number)
             ?: return AppLogger.i(TAG, "Call ended with a number that is not a phone number; not queued")
@@ -332,6 +422,8 @@ internal object Enterprise {
             put("sheet", if (sheet) 1 else 0)
         })
         if (rowId <= 0) return // Already queued by the other call detector.
+        // The reminders for a follow-up that this call was about are no longer needed.
+        (dialedLead ?: cached?.leadId)?.let { FollowUpReminders.dropLead(app, it, dueBefore = ended + TimeUnit.HOURS.toMillis(1)) }
         AppLogger.i(TAG, "Call queued for the CRM: decision=$decision, lead=${isLead}, answered=$answered, ${duration}s")
         when (decision) {
             EnterpriseStore.UPLOAD -> requestUpload(app, SHEET_GRACE_MILLIS + 5_000)
@@ -375,6 +467,9 @@ internal object Enterprise {
                 put("stage", answer.stage)
                 put("lost_reason", answer.lostReason)
                 put("stage_sent", 0)
+                put("budget", answer.budget)
+                put("configuration", answer.configuration)
+                put("requirements_sent", 0)
                 put("followup_set", if (answer.followUpSet) 1 else 0)
                 if (answer.followUpAt == null) putNull("followup_at") else put("followup_at", answer.followUpAt)
                 put("followup_sent", 0)
@@ -399,9 +494,19 @@ internal object Enterprise {
 
     fun postCrmNotification(context: Context, item: CrmNotification) {
         val open = openApp(context, ACTION_OPEN_LEAD, item.leadId)
-        notify(context, item.id.hashCode() and Int.MAX_VALUE, UPDATES_CHANNEL, item.title.ifBlank {
+        notify(context, item.id.hashCode() and Int.MAX_VALUE, if (item.kind == "lead_assigned") NEW_LEAD_CHANNEL else UPDATES_CHANNEL, item.title.ifBlank {
             context.getString(R.string.enterprise_title)
         }, item.body, open, tag = NOTIFICATION_TAG)
+    }
+
+    internal fun postFollowUpReminder(context: Context, reminder: FollowUpReminder) {
+        val followUp = reminder.followUp
+        val text = context.getString(R.string.enterprise_follow_up_reminder_body,
+            followUp.leadName.ifBlank { context.getString(R.string.enterprise_lead_details) },
+            followUpDateTime(context, followUp.at))
+        notify(context, 0, FOLLOW_UP_CHANNEL, context.getString(R.string.enterprise_follow_up_reminder_title), text,
+            openApp(context, ACTION_OPEN_LEAD, followUp.leadId),
+            tag = "crm-follow-up-${followUp.leadId}-${followUp.at}-${reminder.minutesBefore}")
     }
 
     private fun openApp(context: Context, action: String, leadId: String?): PendingIntent {
@@ -419,9 +524,15 @@ internal object Enterprise {
     private fun notify(context: Context, id: Int, channel: String, title: String, text: String?, open: PendingIntent, tag: String? = null) {
         val manager = NotificationManagerCompat.from(context)
         if (!manager.areNotificationsEnabled()) return
-        val channelName = if (channel == AFTER_CALL_CHANNEL) R.string.enterprise_after_call_channel else R.string.enterprise_updates_channel
+        val channelName = when (channel) {
+            AFTER_CALL_CHANNEL -> R.string.enterprise_after_call_channel
+            FOLLOW_UP_CHANNEL -> R.string.enterprise_follow_up_reminders
+            NEW_LEAD_CHANNEL -> R.string.enterprise_new_leads_channel
+            else -> R.string.enterprise_updates_channel
+        }
         context.getSystemService(NotificationManager::class.java)?.createNotificationChannel(
-            NotificationChannel(channel, context.getString(channelName), NotificationManager.IMPORTANCE_DEFAULT)
+            NotificationChannel(channel, context.getString(channelName),
+                if (channel == NEW_LEAD_CHANNEL) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_DEFAULT)
         )
         val public = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_qcaller_call)

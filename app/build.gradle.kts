@@ -65,8 +65,10 @@ android {
         minSdk = 30
         targetSdk = 37
         // Keep theses two values hard-coded here and update them per version. (To keep F-Droid compatibility since their parser is very basic)
-        versionCode = 54
-        versionName = "0.5.0"
+        versionCode = 55
+        versionName = "0.5.1"
+        buildConfigField("boolean", "LOCAL_CALL_CAPTURE", "false")
+        buildConfigField("boolean", "PERSONAL", "false")
     }
     signingConfigs {
         // Signing config for CI environments.
@@ -80,6 +82,17 @@ android {
         }
     }
     buildTypes {
+        create("personal") {
+            initWith(getByName("debug"))
+            matchingFallbacks += "debug"
+            isDebuggable = false
+            buildConfigField("boolean", "PERSONAL", "true")
+        }
+        create("recorder") {
+            initWith(getByName("debug"))
+            matchingFallbacks += "debug"
+            buildConfigField("boolean", "LOCAL_CALL_CAPTURE", "true")
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -119,6 +132,15 @@ android {
         includeInApk = false
         // Disables dependency metadata when building Android App Bundles (for Google Play)
         includeInBundle = false
+    }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("personal")) { variant ->
+        variant.outputs.forEach {
+            it.versionCode.set(57)
+            it.versionName.set("0.5.3")
+        }
     }
 }
 
@@ -170,6 +192,7 @@ dependencies {
     // Local JVM unit tests only (not in the APK).
     testImplementation(libs.junit)
     implementation(libs.google.auth)
+    implementation(libs.firebase.messaging)
     implementation(libs.mlkit.card.text)
     implementation(libs.commonmark)
     // AndroidX Core & Lifecycle
@@ -203,7 +226,7 @@ dependencies {
 
     // Shizuku
     implementation(libs.shizukuApi)
-    implementation(libs.shizukuProvider)
+    add("recorderImplementation", libs.shizukuProvider)
 
     /*
      * Local Hidden Stubs for Android Framework (IContentProvider, etc)

@@ -21,12 +21,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.automirrored.outlined.TrendingUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -45,7 +45,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.kitsumed.shizucallrecorder.R
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -78,15 +77,16 @@ internal fun ContactsPane(
 
     val unfiltered = remember(directory) { directory?.map(ContactsDirectory::contacts) }
     val requiresQuery = query.isNotBlank() || groupId != null
-    val filtered by produceState<Result<List<ContactNumber>>?>(null, query, groupId, permission, unfiltered) {
+    val filtered by produceState<Result<List<ContactNumber>>?>(null, query, groupId, permission, directory) {
         if (permission && requiresQuery) {
-            value = null
-            if (query.isNotBlank()) delay(150)
             val filter = groupId
+            val text = query.trim()
+            val snapshot = directory ?: return@produceState
             value = withContext(Dispatchers.IO) {
-                runCatching {
-                    val all = if (query.isBlank() && unfiltered?.isSuccess == true) unfiltered.getOrThrow()
-                    else loadContacts(context, query)
+                snapshot.mapCatching { cached ->
+                    val all = if (text.isEmpty()) cached.contacts else cached.searchOrder.filter {
+                        matchesPhoneSearch(it.name, it.number, text) || matchesPhoneSearch(null, it.normalizedNumber.orEmpty(), text)
+                    }.distinctBy { it.contactId to (it.normalizedNumber ?: it.number.filter(Char::isDigit)) }
                     if (filter == null) all else {
                         val members = loadGroupContactIds(context, filter)
                         all.filter { it.contactId in members }
@@ -153,21 +153,22 @@ internal fun ContactsPane(
         if (!context.openIntent(Intent(Intent.ACTION_VIEW, uri))) feedback = R.string.contact_editor_unavailable
     }
 
+    Column(Modifier.fillMaxSize()) {
+        PhoneSearch(query, R.string.phone_find_contact, Modifier.padding(horizontal = 16.dp)) {
+            query = it
+            list.requestScrollToItem(0)
+        }
     LazyColumn(
-        Modifier.fillMaxSize(), state = list,
+        Modifier.weight(1f).fillMaxWidth(), state = list,
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
-                    shape = CircleShape,
-                    leadingIcon = { Icon(Icons.Outlined.Search, null) },
-                    placeholder = { Text(stringResource(R.string.phone_find_contact)) })
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    FilterChip(favorites, { favorites = !favorites }, { Text(stringResource(R.string.contact_favorites)) })
+                    FilterChip(favorites, { favorites = !favorites; list.requestScrollToItem(0) }, { Text(stringResource(R.string.contact_favorites), maxLines = 1) })
                     FilterChip(groupId != null, { dialog = ContactsMenu.Groups },
-                        { Text(groupName ?: stringResource(R.string.contact_groups), maxLines = 1) },
+                        { Text(groupName ?: stringResource(R.string.contact_groups), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                         modifier = Modifier.weight(1f, fill = false))
                     IconButton(onClick = {
                         if (!context.openContactEditor()) feedback = R.string.contact_editor_unavailable
@@ -189,8 +190,11 @@ internal fun ContactsPane(
         if (showMostCalled) {
             item {
                 Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(stringResource(R.string.contact_most_called, FREQUENT_CONTACT_DAYS),
-                        style = MaterialTheme.typography.titleMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.AutoMirrored.Outlined.TrendingUp, null, tint = PhoneTone.Plum.ink)
+                        Text(stringResource(R.string.contact_most_called, FREQUENT_CONTACT_DAYS),
+                            style = MaterialTheme.typography.titleMedium)
+                    }
                     when {
                         !canReadCallLog -> TextButton(onClick = requestCallLog) {
                             Text(stringResource(R.string.phone_allow_call_log))
@@ -217,6 +221,7 @@ internal fun ContactsPane(
                 openContact(contact)
             }
         }
+    }
     }
     if (showTools) AlertDialog(
         onDismissRequest = { onShowTools(false) },
@@ -250,6 +255,7 @@ internal fun ContactsPane(
                     item {
                         TextButton(onClick = {
                             groupId = null
+                            list.requestScrollToItem(0)
                             groupName = null
                             dialog = null
                         }) { Text(stringResource(R.string.contact_all_groups)) }
@@ -257,6 +263,7 @@ internal fun ContactsPane(
                     items(groups.orEmpty(), key = PhoneContactGroup::id) { group ->
                         TextButton(onClick = {
                             groupId = group.id
+                            list.requestScrollToItem(0)
                             groupName = group.title
                             dialog = null
                         }) { Text(group.title) }

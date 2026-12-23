@@ -270,13 +270,18 @@ internal fun RecordingTranscriptDialog(
                 is TranscriptPhase.Confirm -> {
                     TextButton(onClick = viewModel::start) { Text(stringResource(R.string.transcription_start)) }
                 }
-                TranscriptPhase.NeedsKey, TranscriptPhase.Failed(TranscriptionError.Key) -> {
+                TranscriptPhase.NeedsKey -> {
                     TextButton(onClick = { viewModel.close(); onGeminiSettings() }) {
                         Text(stringResource(R.string.transcription_settings_title))
                     }
                 }
-                is TranscriptPhase.Failed -> TextButton(onClick = { viewModel.open(dialog.recording, retry = true) }) {
-                    Text(stringResource(R.string.transcription_try_again))
+                is TranscriptPhase.Failed -> Row {
+                    if (phase.error == TranscriptionError.Key) TextButton(onClick = { viewModel.close(); onGeminiSettings() }) {
+                        Text(stringResource(R.string.transcription_settings_title))
+                    }
+                    TextButton(onClick = { viewModel.open(dialog.recording, retry = true) }) {
+                        Text(stringResource(R.string.transcription_try_again))
+                    }
                 }
                 else -> Unit
             }
@@ -338,10 +343,9 @@ private fun CallNotesDialog(
                                 TextButton(onClick = { viewModel.close(); onGeminiSettings() }) {
                                     Text(stringResource(R.string.transcription_settings_title))
                                 }
-                            } else {
-                                TextButton(onClick = { viewModel.generateSummary() }) {
-                                    Text(stringResource(R.string.transcription_summary_regenerate))
-                                }
+                            }
+                            TextButton(onClick = { viewModel.generateSummary() }) {
+                                Text(stringResource(R.string.transcription_summary_regenerate))
                             }
                         }
                         when {
@@ -392,11 +396,11 @@ private fun CallNotesDialog(
                                 Text(stringResource(R.string.transcription_summary_send))
                             }
                         }
-                        summary is SummaryPhase.Failed && summary.error.opensKeySettings() -> TextButton(onClick = {
-                            viewModel.close()
-                            onGeminiSettings()
-                        }) { Text(stringResource(R.string.transcription_settings_title)) }
                         summary is SummaryPhase.Missing || summary is SummaryPhase.Failed -> {
+                            if (summary is SummaryPhase.Failed && summary.error.opensKeySettings()) TextButton(onClick = {
+                                viewModel.close()
+                                onGeminiSettings()
+                            }) { Text(stringResource(R.string.transcription_settings_title)) }
                             TextButton(onClick = { viewModel.generateSummary() }) {
                                 Text(stringResource(if (summary is SummaryPhase.Missing) R.string.transcription_summary_generate
                                     else R.string.transcription_try_again))

@@ -11,11 +11,13 @@ import android.graphics.RectF
 import android.provider.Settings
 import android.view.View
 import android.view.WindowManager
+import com.kitsumed.shizucallrecorder.BuildConfig
 
 internal object IncomingEdgeLighting {
     private var activePulse: ValueAnimator? = null
 
     fun show(context: Context, color: EdgeColor, opacity: Float = 0.72f) {
+        if (!BuildConfig.LOCAL_CALL_CAPTURE) return
         val app = context.applicationContext
         if (!Settings.canDrawOverlays(app)) return
         val manager = app.getSystemService(WindowManager::class.java) ?: return

@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.FileProvider
+import com.kitsumed.shizucallrecorder.BuildConfig
 import com.kitsumed.shizucallrecorder.R
 import com.kitsumed.shizucallrecorder.phone.openIntent
 import kotlinx.coroutines.CancellationException
@@ -79,7 +80,7 @@ internal fun UpdatePanel() {
         }) { Text(stringResource(R.string.updates_check)) }
         release?.let { update ->
             Text(stringResource(R.string.updates_available, update.version), style = MaterialTheme.typography.titleMedium)
-            Button(enabled = !busy, onClick = {
+            if (BuildConfig.LOCAL_CALL_CAPTURE) Button(enabled = !busy, onClick = {
                 if (context.packageManager.canRequestPackageInstalls()) install(update)
                 else try {
                     permission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))

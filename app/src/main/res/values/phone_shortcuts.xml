@@ -1,0 +1,21 @@
+<resources>
+    <string name="phone_declined">Declined</string>
+    <string name="phone_voicemail_type">Voicemail</string>
+    <string name="phone_crm_toggle">Show CRM (Leads)</string>
+    <string name="phone_clear_search">Clear search</string>
+    <string name="phone_search_calls">Search calls</string>
+    <string name="phone_search_sms">Search messages</string>
+    <string name="phone_select_call">Select call</string>
+    <string name="phone_selection_count">%1$d selected</string>
+    <string name="phone_select_all">Select all</string>
+    <string name="phone_deselect_all">Deselect all</string>
+    <string name="phone_no_matches">No matches</string>
+    <string name="phone_new_message">New message</string>
+    <string name="phone_message">Message</string>
+    <string name="phone_no_sms_app">No messaging app available</string>
+    <string name="phone_thread">Conversation</string>
+    <string name="phone_edit_number">Edit before calling</string>
+    <string name="phone_search_thread">Find in conversation</string>
+    <string name="phone_short_all">All</string>
+    <string name="phone_load_more_calls">Show older calls</string>
+</resources>

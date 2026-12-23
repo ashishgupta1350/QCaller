@@ -24,6 +24,9 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material.icons.outlined.Category
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -58,7 +61,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.kitsumed.shizucallrecorder.BuildConfig
 import com.kitsumed.shizucallrecorder.R
+import com.kitsumed.shizucallrecorder.enterprise.LeadStatistics
 import java.math.BigDecimal
 import java.text.NumberFormat
 import java.time.Instant
@@ -76,20 +81,41 @@ import kotlinx.coroutines.delay
 @OptIn(ExperimentalMaterial3Api::class)
 internal fun MessagesHome() {
     var categories by rememberSaveable { mutableStateOf(false) }
+    var thread by rememberSaveable { mutableStateOf<Long?>(null) }
+    val pages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    val id = thread
+    if (id != null) {
+        SmsScreen(id, onBack = { thread = null })
+        return
+    }
     Column(Modifier.fillMaxSize()) {
         SecondaryTabRow(selectedTabIndex = if (categories) 1 else 0) {
-            Tab(!categories, { categories = false }, text = { Text(stringResource(R.string.messages_inbox_tab)) })
-            Tab(categories, { categories = true }, text = { Text(stringResource(R.string.messages_categories_tab)) })
+            Tab(!categories, { categories = false }, text = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Icon(Icons.Outlined.Inbox, null, Modifier.size(18.dp), tint = PhoneTone.Blue.ink)
+                    Text(stringResource(R.string.messages_inbox_tab), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            })
+            Tab(categories, { categories = true }, text = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Icon(Icons.Outlined.Category, null, Modifier.size(18.dp), tint = PhoneTone.Plum.ink)
+                    Text(stringResource(R.string.messages_categories_tab), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            })
         }
-        if (categories) StatisticsScreen(messagesOnly = true) else {
+        pages.SaveableStateProvider(if (categories) "categories" else "inbox") {
+            if (categories) {
+                StatisticsScreen(messagesOnly = true, openThread = { thread = it })
+                return@SaveableStateProvider
+            }
             val (canReceive, requestSms) = rememberPermission(Manifest.permission.RECEIVE_SMS)
             val (canNotify, requestNotifications) = rememberPermission(Manifest.permission.POST_NOTIFICATIONS)
-            if (!canReceive || (Build.VERSION.SDK_INT >= 33 && !canNotify)) {
+            if (BuildConfig.LOCAL_CALL_CAPTURE && (!canReceive || (Build.VERSION.SDK_INT >= 33 && !canNotify))) {
                 TextButton(modifier = Modifier.padding(start = 12.dp), onClick = {
                     if (!canReceive) requestSms() else requestNotifications()
                 }) { Text(stringResource(R.string.otp_enable)) }
             }
-            SmsScreen()
+            SmsScreen(openThread = { thread = it })
         }
     }
 }
@@ -109,10 +135,11 @@ private enum class ExpenseFilter(@param:StringRes val label: Int, val widthWeigh
 }
 
 @Composable
-internal fun StatisticsScreen(messagesOnly: Boolean = false) {
+internal fun StatisticsScreen(messagesOnly: Boolean = false, openThread: ((Long) -> Unit)? = null) {
     val context = LocalContext.current
     val repository = remember(context) { StatisticsRepository(context.applicationContext) }
-    val (sms, requestSms) = rememberPermission(Manifest.permission.READ_SMS)
+    val smsPermission = if (BuildConfig.LOCAL_CALL_CAPTURE || BuildConfig.PERSONAL) rememberPermission(Manifest.permission.READ_SMS) else null
+    val sms = smsPermission?.first == true
     val (calls, requestCalls) = rememberPermission(Manifest.permission.READ_CALL_LOG)
     var today by remember { mutableStateOf(LocalDate.now()) }
     var zone by remember { mutableStateOf(ZoneId.systemDefault()) }
@@ -201,6 +228,7 @@ internal fun StatisticsScreen(messagesOnly: Boolean = false) {
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (!messagesOnly && !expense) item(key = "leads") { LeadStatistics() }
         item {
             if (expense || chosenBucket != null) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -246,7 +274,9 @@ internal fun StatisticsScreen(messagesOnly: Boolean = false) {
                     DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME)), style = MaterialTheme.typography.labelMedium)
             }
         }
-        if (!sms) item { StatisticsPermission(R.string.statistics_sms_needed, R.string.sms_allow, requestSms) }
+        if (!sms && smsPermission != null) item {
+            StatisticsPermission(R.string.statistics_sms_needed, R.string.sms_allow, smsPermission.second)
+        }
         if (!messagesOnly && snapshot?.messages != null && sms) item {
             val totals = remember(analyzed) { MoneyTotals.from(analyzed) }
             ReportPanel {
@@ -303,7 +333,10 @@ internal fun StatisticsScreen(messagesOnly: Boolean = false) {
                 else if (loaded.isEmpty()) item { Text(stringResource(R.string.statistics_details_unavailable)) }
                 else items(visible, key = AnalyzedSms::id) { row ->
                     loaded[row.id]?.let { message ->
-                        StatisticsMessage(row, message, expanded == row.id) { expanded = if (expanded == row.id) null else row.id }
+                        StatisticsMessage(row, message, expanded == row.id) {
+                            if (openThread != null) openThread(message.threadId)
+                            else expanded = if (expanded == row.id) null else row.id
+                        }
                     }
                 }
                 if (visible.size < matching.size) item {
@@ -368,7 +401,8 @@ private fun ReportPanel(content: @Composable () -> Unit) {
 private fun Metric(@StringRes label: Int, value: String, emphasized: Boolean = false) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(label), Modifier.weight(1f))
-        Text(value, fontWeight = if (emphasized) FontWeight.Bold else FontWeight.Medium)
+        Text(value, modifier = Modifier.weight(1f), textAlign = TextAlign.End,
+            fontWeight = if (emphasized) FontWeight.Bold else FontWeight.Medium)
     }
 }
 
@@ -383,7 +417,7 @@ private fun CallMetrics(calls: DailyCalls) {
         if (calls.callers.isNotEmpty()) Text(stringResource(R.string.statistics_top_contacts), style = MaterialTheme.typography.titleSmall)
         calls.callers.forEach { person ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(person.identity, Modifier.weight(1f))
+                Text(person.identity, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(stringResource(R.string.statistics_caller_time, person.count, DateUtils.formatElapsedTime(person.seconds)))
             }
         }

@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.telecom.TelecomManager
 import androidx.core.content.FileProvider
+import androidx.core.net.toUri
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -12,6 +13,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.google.android.gms.auth.api.identity.ClearTokenRequest
@@ -74,6 +76,9 @@ class DriveBackupWorker(context: Context, params: WorkerParameters) : CoroutineW
                     }
                 } catch (_: FileNotFoundException) {
                     null
+                } catch (missing: IllegalArgumentException) {
+                    if (!isGone(pending, preferences)) throw missing
+                    null
                 }
                 if (recording == null) {
                     store.unavailable(pending.rowId)
@@ -101,6 +106,9 @@ class DriveBackupWorker(context: Context, params: WorkerParameters) : CoroutineW
                     val source = try {
                         resolver.openInputStream(pending.uri)
                     } catch (_: FileNotFoundException) {
+                        null
+                    } catch (missing: IllegalArgumentException) {
+                        if (!isGone(pending, preferences)) throw missing
                         null
                     }
                     if (source == null) {
@@ -142,6 +150,12 @@ class DriveBackupWorker(context: Context, params: WorkerParameters) : CoroutineW
         }
     }
 
+    /** Android reports a deleted or renamed file in a linked folder as an illegal argument, but also a folder it can't read. */
+    private fun isGone(pending: DriveBackupStore.Pending, preferences: AppPreferences): Boolean {
+        val folder = pending.sourceFolder?.toUri() ?: preferences.getRecordingFolderUri() ?: return true
+        return runCatching { RecordingStorage.listFolder(applicationContext, folder) }.isSuccess
+    }
+
     private data class BackupFile(val name: String, val mime: String, val length: Long, val checksum: String)
 }
 
@@ -169,8 +183,15 @@ internal object DriveBackup {
 
     fun requestSync(context: Context, append: Boolean = false) {
         val request = OneTimeWorkRequestBuilder<DriveBackupWorker>().setConstraints(online).build()
-        val policy = if (append) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP
-        WorkManager.getInstance(context).enqueueUniqueWork(UPLOAD_WORK, policy, request)
+        val manager = WorkManager.getInstance(context)
+        val policy = when {
+            !append -> ExistingWorkPolicy.KEEP
+            // Appending behind a run that waits to retry would wait with it (up to hours), so only a live run is appended to.
+            manager.getWorkInfosForUniqueWork(UPLOAD_WORK).get().any { it.state == WorkInfo.State.RUNNING } ->
+                ExistingWorkPolicy.APPEND_OR_REPLACE
+            else -> ExistingWorkPolicy.REPLACE
+        }
+        manager.enqueueUniqueWork(UPLOAD_WORK, policy, request)
     }
 
     fun connect(context: Context, destination: DriveDestination) {
@@ -267,10 +288,12 @@ class DriveBackupRecovery(context: Context, params: WorkerParameters) : Coroutin
                         store.enqueue(recording.uri, destination, folder, recording.modified)
                     }
                 }
+                if (store.next(destination) == null) store.setError(destination, null)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 AppLogger.w("Could not scan the linked phone recording folder for Drive backup")
+                store.setError(destination, applicationContext.getString(R.string.drive_storage_error))
             }
         }
         if (store.next(destination) != null) DriveBackup.requestSync(applicationContext)

@@ -23,12 +23,14 @@ cardTextRecognition = "16.0.1"
 commonmark = "0.32.0"
 junit = "4.13.2"
 googleAuth = "21.6.0"
+firebaseMessaging = "26.0.3"
 
 [libraries]
 androidx-work = { module = "androidx.work:work-runtime", version.ref = "work" }
 mlkit-card-text = { module = "com.google.mlkit:text-recognition", version.ref = "cardTextRecognition" }
 commonmark = { module = "org.commonmark:commonmark", version.ref = "commonmark" }
 junit = { module = "junit:junit", version.ref = "junit" }
+firebase-messaging = { module = "com.google.firebase:firebase-messaging", version.ref = "firebaseMessaging" }
 google-auth = { module = "com.google.android.gms:play-services-auth", version.ref = "googleAuth" }
 # AndroidX Core & Lifecycle
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }

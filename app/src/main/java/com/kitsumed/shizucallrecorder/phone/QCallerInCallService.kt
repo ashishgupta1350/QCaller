@@ -90,6 +90,7 @@ internal data class PhoneCall(
 ) {
     val ringing get() = state == Call.STATE_RINGING || state == Call.STATE_SIMULATED_RINGING
     val ongoing get() = state == Call.STATE_ACTIVE || state == Call.STATE_HOLDING
+    val settingUp get() = state == Call.STATE_CONNECTING || state == Call.STATE_DIALING || state == Call.STATE_SELECT_PHONE_ACCOUNT
     val direction get() = if (incoming) CallDirection.INCOMING else CallDirection.OUTGOING
 }
 
@@ -118,7 +119,13 @@ internal fun recordingControl(context: Context, call: PhoneCall, state: Recordin
     }
 }
 
-internal data class CallAudio(val muted: Boolean = false, val route: String? = null, val routes: List<String> = emptyList())
+/** [awayFromEar] is true while the call plays through the speaker or a Bluetooth device. */
+internal data class CallAudio(
+    val muted: Boolean = false,
+    val route: String? = null,
+    val routes: List<String> = emptyList(),
+    val awayFromEar: Boolean = false
+)
 
 internal object PhoneCalls {
     private val active = MutableStateFlow<List<PhoneCall>>(emptyList())
@@ -204,6 +211,11 @@ class QCallerInCallService : InCallService() {
     override fun onCallRemoved(call: Call) {
         val id = entries.entries.firstOrNull { it.value === call }?.key ?: return
         call.unregisterCallback(callback)
+        // Says who ended the call (this phone, the other side, the network), so a dropped call can be explained.
+        call.details.disconnectCause?.let {
+            AppLogger.i("Call removed: cause=${it.code} reason=${it.reason} connected=${call.details.connectTimeMillis > 0} " +
+                "route=${PhoneCalls.audio.value.route} muted=${PhoneCalls.audio.value.muted}")
+        }
         Enterprise.callEnded(applicationContext, call.details)
         stopManualRecording(id)
         entries.remove(id)
@@ -341,6 +353,15 @@ class QCallerInCallService : InCallService() {
         } else if (call.details.can(Call.Details.CAPABILITY_DISCONNECT_FROM_CONFERENCE)) call.disconnect()
     }
 
+    /** SIMs Telecom attached to a call that is waiting for a choice. */
+    @Suppress("DEPRECATION")
+    internal fun selectableAccounts(id: String): List<PhoneAccountHandle> {
+        val details = entries[id]?.details ?: return emptyList()
+        return listOfNotNull(details.intentExtras, details.extras).firstNotNullOfOrNull {
+            it.getParcelableArrayList<PhoneAccountHandle>(Call.AVAILABLE_PHONE_ACCOUNTS)
+        }.orEmpty()
+    }
+
     internal fun chooseAccount(id: String, account: PhoneAccountHandle) {
         val call = entries[id] ?: return
         if (stateOf(call) == Call.STATE_SELECT_PHONE_ACCOUNT) call.phoneAccountSelected(account, false)
@@ -349,9 +370,13 @@ class QCallerInCallService : InCallService() {
     internal fun digit(id: String, digit: Char) {
         val call = entries[id] ?: return
         if (stateOf(call) != Call.STATE_ACTIVE || digit !in "0123456789*#") return
+        // Finish the previous tone first: its delayed stop would otherwise cut this one short.
+        stopTone?.let { main.removeCallbacks(it); it.run() }
         call.playDtmfTone(digit)
-        main.postDelayed({ call.stopDtmfTone() }, 150)
+        stopTone = Runnable { stopTone = null; call.stopDtmfTone() }.also { main.postDelayed(it, 150) }
     }
+
+    private var stopTone: Runnable? = null
 
     /*
      * Audio route (earpiece / speaker / headset / Bluetooth).
@@ -386,7 +411,8 @@ class QCallerInCallService : InCallService() {
     @Suppress("DEPRECATION")
     private fun publishLegacyAudio(audioState: CallAudioState) {
         val routes = legacyRoutes.filterKeys { it and audioState.supportedRouteMask != 0 }
-        PhoneCalls.audio.value = CallAudio(audioState.isMuted, legacyRoutes[audioState.route], routes.values.toList())
+        PhoneCalls.audio.value = CallAudio(audioState.isMuted, legacyRoutes[audioState.route], routes.values.toList(),
+            awayFromEar = audioState.route == CallAudioState.ROUTE_SPEAKER || audioState.route == CallAudioState.ROUTE_BLUETOOTH)
     }
 
     @RequiresApi(34)
@@ -411,7 +437,8 @@ class QCallerInCallService : InCallService() {
     override fun onCallEndpointChanged(callEndpoint: CallEndpoint) {
         endpointType = callEndpoint.endpointType
         AppLogger.d("Call endpoint changed: ${callEndpoint.endpointName}(${callEndpoint.endpointType})")
-        PhoneCalls.audio.value = PhoneCalls.audio.value.copy(route = callEndpoint.endpointName.toString())
+        PhoneCalls.audio.value = PhoneCalls.audio.value.copy(route = callEndpoint.endpointName.toString(),
+            awayFromEar = endpointType == CallEndpoint.TYPE_SPEAKER || endpointType == CallEndpoint.TYPE_BLUETOOTH)
         earpiece = callEndpoint.endpointType == CallEndpoint.TYPE_EARPIECE
         updateProximity()
     }

@@ -22,5 +22,6 @@
     <string name="drive_reconnect_error">Reconnect Google Drive to continue backing up queued recordings.</string>
     <string name="drive_retry_error">Drive couldn’t finish the upload. QCaller will retry automatically.</string>
     <string name="drive_quota_error">Google Drive storage is full. Uploads will retry after space is freed.</string>
+    <string name="drive_link_folder">No calls are being backed up yet. Open Recordings and link your phone’s call recording folder.</string>
     <string name="drive_storage_error">QCaller couldn’t access a local recording. Check access to your recording folder.</string>
 </resources>

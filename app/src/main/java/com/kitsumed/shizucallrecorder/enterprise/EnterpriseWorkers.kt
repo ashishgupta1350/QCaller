@@ -27,9 +27,8 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 /**
- * Sends finished calls to the CRM (modelled on DriveBackupWorker): POST /api/device/calls, then the recording when the
- * server asks for it, then the after-call stage, follow-up and note. Every step is saved, so a retry resumes where it
- * stopped, and the server is idempotent on the call id. WorkManager keeps the queue across reboots.
+ * Sends finished call metadata, rep-entered lead details, and then the recording when requested. Each successful
+ * step is saved so a retry resumes where it stopped. WorkManager keeps the queue across reboots.
  */
 class EnterpriseUploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     private class CallLogEntry(val id: Long, val number: String, val date: Long)
@@ -47,12 +46,18 @@ class EnterpriseUploadWorker(context: Context, params: WorkerParameters) : Corou
             }
             var after = 0L
             var retry = false
+            var waiting: Long? = null
             while (true) {
                 ensureActive()
                 val call = store.nextUpload(after) ?: break
                 after = call.rowId
-                if (call.sheet && call.decision == EnterpriseStore.UPLOAD &&
-                    System.currentTimeMillis() - call.endedAt < Enterprise.SHEET_GRACE_MILLIS) continue
+                if (call.sheet && call.decision == EnterpriseStore.UPLOAD) {
+                    val left = call.endedAt + Enterprise.SHEET_GRACE_MILLIS - System.currentTimeMillis()
+                    if (left > 0) {
+                        waiting = minOf(left, waiting ?: left)
+                        continue
+                    }
+                }
                 try {
                     send(app, store, api, call)
                 } catch (cancelled: CancellationException) {
@@ -71,6 +76,8 @@ class EnterpriseUploadWorker(context: Context, params: WorkerParameters) : Corou
                     }
                 }
             }
+            // This run may have replaced the one planned for a call whose sheet is still open.
+            if (!retry) waiting?.let { Enterprise.requestUpload(app, it + 2_000) }
             if (retry) Result.retry() else Result.success()
         }
     }
@@ -98,8 +105,13 @@ class EnterpriseUploadWorker(context: Context, params: WorkerParameters) : Corou
         }
         if (call.crmCallId == null) {
             val recording = if (call.answered) {
-                (call.recordingId?.let { id -> call.recordingUri?.let { id to it } } ?: store.findRecording(call))
+                (call.recordingId?.let { id -> call.recordingUri?.let { id to it } } ?: store.findRecording(call)
+                    ?: LinkedRecordings.find(app, call, store.usedRecordings(call.rowId)))
             } else null
+            // The phone's recorder can finish its file a while after the call.
+            if (call.answered && recording == null && age < TimeUnit.MINUTES.toMillis(4) && LinkedRecordings.isLinked(app)) {
+                throw Missing("The phone's recording isn't there yet")
+            }
             if (call.answered && recording == null && recorderBusy() && age < TimeUnit.MINUTES.toMillis(10)) {
                 throw Missing("The recording is still being saved")
             }
@@ -127,9 +139,35 @@ class EnterpriseUploadWorker(context: Context, params: WorkerParameters) : Corou
                 put("recording_done", if (receipt.upload && audio != null) 0 else 1)
                 put("note_sent", if (call.note != null) 1 else 0)
             })
+            // The CRM clears a follow-up this call fulfilled; drop its reminders here too.
+            (receipt.leadId ?: call.leadId)?.takeIf(EnterpriseRules::isServerId)?.let { Enterprise.followUpChanged(app, it) }
             call = store.call(call.rowId) ?: return
         }
         val callId = call.crmCallId
+        val canSendCallDetails = callId != null && EnterpriseRules.isCrmCallId(callId) && call.targetLead?.let(EnterpriseRules::isServerId) == true
+        if (canSendCallDetails && callId != null && call.hasPendingDetails) {
+            val details = JSONObject()
+            if (!call.stageSent) {
+                details.putOpt("stage", call.stage)
+                details.putOpt("lost_reason", call.lostReason)
+            }
+            if (call.followUpSet && !call.followUpSent) {
+                details.put("next_call_at", call.followUpAt ?: JSONObject.NULL)
+            }
+            if (!call.requirementsSent) {
+                details.putOpt("budget", call.budget)
+                details.putOpt("configuration", call.configuration)
+            }
+            val lead = api.saveCallDetails(callId, details)
+            if (details.has("next_call_at") || lead.stage == "booked" || lead.stage == "lost") {
+                Enterprise.followUpChanged(app, lead.id)
+            }
+            store.update(call.rowId, ContentValues().apply {
+                if (call.stage != null) put("stage_sent", 1)
+                if (call.followUpSet) put("followup_sent", 1)
+                if (call.budget != null || call.configuration != null) put("requirements_sent", 1)
+            })
+        }
         if (call.upload && !call.recordingDone && callId != null && EnterpriseRules.isCrmCallId(callId)) {
             val audio = call.recordingUri?.let { describe(app, Uri.parse(it)) }
             if (audio != null) {
@@ -141,24 +179,17 @@ class EnterpriseUploadWorker(context: Context, params: WorkerParameters) : Corou
             }
             store.update(call.rowId, ContentValues().apply { put("recording_done", 1) })
         }
-        val done = call
+        val done = store.call(call.rowId) ?: return
         val lead = done.targetLead?.takeIf(EnterpriseRules::isServerId)
         if (lead != null) {
-            val stage = done.stage
-            if (stage != null && !done.stageSent) {
-                api.stage(lead, stage, done.lostReason)
-                store.update(done.rowId, ContentValues().apply { put("stage_sent", 1) })
-            }
-            if (done.followUpSet && !done.followUpSent) {
-                api.followUp(lead, done.followUpAt)
-                store.update(done.rowId, ContentValues().apply { put("followup_sent", 1) })
-            }
             val note = done.note
             if (note != null && !done.noteSent) {
-                api.note(lead, note)
+                api.note(lead, note, callId)
                 store.update(done.rowId, ContentValues().apply { put("note_sent", 1) })
             }
         }
+        // The rep may have saved the sheet while the recording was uploading.
+        if (canSendCallDetails && done.hasPendingDetails) return
         store.update(done.rowId, errorValues(null).apply { put("decision", EnterpriseStore.DONE) })
     }
 
@@ -220,27 +251,67 @@ class EnterpriseUploadWorker(context: Context, params: WorkerParameters) : Corou
     }
 }
 
+/** Second chance for a call that ended while Android was closing QCaller: reads it from the call log. */
+class CallEndWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        Enterprise.queueLoggedCalls(applicationContext, inputData.getLong(STARTED, 0), inputData.getLong(ENDED, 0))
+        return Result.success()
+    }
+
+    companion object {
+        const val STARTED = "started"
+        const val ENDED = "ended"
+    }
+}
+
 /** Polls CRM notifications and refreshes settings (upload policy, stage names) about every 15 minutes and on app open. */
 class EnterprisePollWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-        val app = applicationContext
-        val session = EnterpriseSession.get(app)
-        val api = EnterpriseApi.paired(app) ?: return@withContext Result.success()
         try {
-            session.saveMe(api.me())
-            // Older CRMs don't have this endpoint; calls then fall back to the lookup and the after-call sheet.
-            runCatching { api.leadKeys() }.onSuccess { EnterpriseStore.get(app).syncLeads(it) }
-            val (items, serverTime) = api.notifications(session.notificationsSince)
-            items.forEach { Enterprise.postCrmNotification(app, it) }
-            if (session.isPaired) {
-                session.notificationsSince = EnterpriseRules.nextNotificationsSince(serverTime, items.map(CrmNotification::createdAt))
-            }
+            check(applicationContext)
             Result.success()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
             if (failure !is EnterpriseApi.Unpaired && EnterpriseApi.isRetryable(failure) && runAttemptCount < 3) Result.retry()
             else Result.success()
+        }
+    }
+
+    companion object {
+        private val lock = Mutex()
+
+        /** One check at a time, so a push during the periodic check doesn't show the same notification twice. */
+        suspend fun check(app: Context): Unit = withContext(Dispatchers.IO) {
+            lock.withLock {
+                val session = EnterpriseSession.get(app)
+                val token = session.token() ?: return@withLock
+                val api = EnterpriseApi.paired(app) ?: return@withLock
+                val (items, serverTime) = api.notifications(session.notificationsSince)
+                items.forEach { Enterprise.postCrmNotification(app, it) }
+                if (session.isPaired) {
+                    session.notificationsSince = EnterpriseRules.nextNotificationsSince(serverTime, items.map(CrmNotification::createdAt))
+                }
+                session.saveMe(api.me())
+                // Older CRMs don't have this endpoint; calls then fall back to the lookup and the after-call sheet.
+                runCatching { api.leadKeys() }.onSuccess { EnterpriseStore.get(app).syncLeads(it) }
+                if (FollowUpReminders.enabled(app)) {
+                    val revision = FollowUpReminders.revision()
+                    try {
+                        val (followUps, snapshotTime) = api.upcomingFollowUps()
+                        if (session.token() == token) FollowUpReminders.replace(app, followUps, revision, snapshotTime)
+                    } catch (error: EnterpriseApi.HttpError) {
+                        if (error.status != 404) throw error
+                    }
+                }
+                try {
+                    EnterprisePush.register(app, api)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    Log.w(ENTERPRISE_LOG, "Instant alerts are not available (${failure.javaClass.simpleName})")
+                }
+            }
         }
     }
 }

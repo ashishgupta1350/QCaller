@@ -25,6 +25,8 @@
     <exclude domain="database" path="enterprise.db-shm" />
     <exclude domain="database" path="enterprise.db-journal" />
     <exclude domain="sharedpref" path="enterprise.xml" />
+    <exclude domain="sharedpref" path="enterprise_follow_up_reminders.xml" />
+    <exclude domain="sharedpref" path="phone_call_session.xml" />
     <!--
    <include domain="sharedpref" path="."/>
    <exclude domain="sharedpref" path="device.xml"/>

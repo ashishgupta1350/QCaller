@@ -17,9 +17,9 @@ internal object MessageClassifier {
     private const val CODE = "(?<![\\w.])([0-9]{4,8})(?!\\w|[.,/\\-][0-9])"
     private val codeAfter = Regex("\\b(?:$OPTIONS)\\b(?:\\s+for\\s+[^:.,\\n]{1,36}?(?=\\s+is\\b|:))?(?:\\s+(?:is|value))?\\s*[:=\\-]?\\s*$CODE", RegexOption.IGNORE_CASE)
     private val codeBefore = Regex("$CODE\\s+(?:(?:is|use as)\\s+)?(?:(?:your|the)\\s+)?(?:$OPTIONS)\\b", RegexOption.IGNORE_CASE)
-    private val rupees = Regex("(?<![a-z])(?:₹|inr\\b|rs\\.?(?=\\s|[0-9]))\\s*([0-9]+(?:,[0-9]+)*(?:\\.[0-9]{1,2})?)(?![0-9]|[,.][0-9])|(?<![0-9.,])([0-9]+(?:,[0-9]+)*(?:\\.[0-9]{1,2})?)\\s*(?:inr\\b|rupees\\b)")
+    private val rupees = Regex("(?<![a-z])(?:₹|inr\\b|rs\\.?(?=\\s|[0-9]))\\s*([0-9]+(?:,[0-9]+)*(?:\\.[0-9]{1,2})?)(?![0-9]|[,.][0-9])|(?<![0-9.,])([0-9]+(?:,[0-9]+)*(?:\\.[0-9]{1,2})?)\\s*(?:inr\\b|rupees\\b)|(?<=\\bdebited by |\\bcredited by )([0-9]+(?:,[0-9]+)*\\.[0-9]{1,2})(?![0-9]|[,.][0-9])")
     private val amountFormat = Regex("(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,2}(?:,[0-9]{2})*,[0-9]{3})(?:\\.[0-9]{1,2})?")
-    private val debit = Regex("\\b(?:debited|deducted|withdrawn|spent|charged|paid(?:\\s+to)?|sent\\s+(?:to|from)|transferred\\s+to|cash withdrawal)\\b")
+    private val debit = Regex("\\b(?:debited|deducted|withdrawn|spent|charged|paid(?:\\s+to)?|sent\\s+(?:to|from)|sent(?=\\s+(?:rs|inr|₹))|transferred\\s+to|cash withdrawal)\\b")
     private val credit = Regex("\\b(?:credited|deposited|(?<!sms )(?<!message )(?<!request )received|transferred\\s+from)\\b")
     private val paymentContext = Regex("\\b(?:upi|imps|neft|rtgs|a/c|acct|account|bank|txn|transaction|withdrawal|wallet|card|payment|funds|atm)\\b")
     private val nonPosted = Regex("\\b(?:failed|declined|unsuccessful|pending|unsuccessfully|rejected|cancelled|canceled|requested|request to pay|collect request|payment due|amount due|due amount|minimum due|will be (?:debited|credited)|will (?:debit|credit)|to be (?:debited|credited)|scheduled|refund initiated|payment request|not (?:been )?(?:debited|credited)|no amount (?:was )?(?:debited|credited))\\b")
@@ -59,7 +59,7 @@ internal object MessageClassifier {
         }
 
         val amounts = rupees.findAll(text).mapNotNull { match ->
-            val value = match.groupValues[1].ifEmpty { match.groupValues[2] }
+            val value = match.groupValues.drop(1).first(String::isNotEmpty)
             if (!amountFormat.matches(value)) return@mapNotNull null
             val paise = runCatching { BigDecimal(value.replace(",", "")).movePointRight(2).longValueExact() }.getOrNull()
             paise?.takeIf { it in 1..10_000_000_000_000L }?.let { match to it }

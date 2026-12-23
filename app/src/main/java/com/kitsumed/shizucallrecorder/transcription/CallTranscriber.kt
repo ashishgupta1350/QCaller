@@ -38,7 +38,7 @@ internal class CallTranscriber(private val context: Context) {
                 ensureActive()
                 val partId = "$maxSeconds.${parts.size}.$index"
                 val saved = store.readPart(recording, partId)
-                if (saved != null) return@flatMapIndexed listOf(saved)
+                if (!saved.isNullOrBlank()) return@flatMapIndexed listOf(saved)
 
                 suspend fun report(stage: TranscriptionStage) = onPart(index + 1, parts.size, stage)
                 val result = if (groqOnly) {
@@ -49,16 +49,17 @@ internal class CallTranscriber(private val context: Context) {
                     // Start each piece on a different key so two accounts share the per-minute limit.
                     val pieceKeys = keys.gemini.indices.map { keys.gemini[(it + index) % keys.gemini.size] }
                     val liteId = "$partId.lite"
-                    val primary = if (store.readPart(recording, liteId) == null) {
-                        attempt { transcribeWaitingForQuota(part, pieceKeys) }
+                    val savedLite = store.readPart(recording, liteId)?.takeIf(String::isNotBlank)
+                    // An empty reply isn't proof of silence, so the fallback listens too.
+                    val primary = if (savedLite == null) {
+                        attempt { transcribeWaitingForQuota(part, pieceKeys) }?.takeIf(String::isNotBlank)
                     } else null
-                    if (primary != null) listOf(primary) else listOf(
-                        store.readPart(recording, liteId) ?: transcribeFallback(
-                            part, directory, GeminiKeyRotation(pieceKeys), keys.groq, ::report
-                        ).joinToString("\n\n").also { store.savePart(recording, liteId, it) }
-                    )
+                    listOf(primary ?: savedLite ?: transcribeFallback(
+                        part, directory, GeminiKeyRotation(pieceKeys), keys.groq, ::report
+                    ).joinToString("\n\n").also { if (it.isNotBlank()) store.savePart(recording, liteId, it) })
                 }
-                store.savePart(recording, partId, result.joinToString("\n\n"))
+                // Saving an empty part would make "Try again" repeat the empty result.
+                result.joinToString("\n\n").let { if (it.isNotBlank()) store.savePart(recording, partId, it) }
                 result
             }
             output.filter(String::isNotBlank).joinToString("\n\n")

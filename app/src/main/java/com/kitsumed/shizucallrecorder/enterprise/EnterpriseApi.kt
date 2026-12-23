@@ -34,7 +34,15 @@ internal data class CrmLead(
     val budget: String?,
     val configuration: String?,
     val purpose: String?,
-    val notes: String?
+    val notes: String?,
+    val source: String?,
+    val createdAt: Long? = null,
+    /** When the lead's WhatsApp chat was last opened from QCaller. */
+    val lastWhatsAppAt: Long? = null,
+    /** Only sent to owners and managers. Shown, never stored on the phone. */
+    val phone: String? = null,
+    /** Hidden from the lists since then. */
+    val archivedAt: Long? = null
 ) {
     companion object {
         fun parse(json: JSONObject) = CrmLead(
@@ -52,7 +60,12 @@ internal data class CrmLead(
             budget = json.text("budget"),
             configuration = json.text("configuration"),
             purpose = json.text("purpose"),
-            notes = json.text("notes")
+            notes = json.text("notes"),
+            source = json.text("source"),
+            createdAt = json.time("created_at"),
+            lastWhatsAppAt = json.time("last_whatsapp_at"),
+            phone = json.text("phone"),
+            archivedAt = json.time("archived_at")
         )
     }
 }
@@ -72,7 +85,28 @@ internal data class CrmCall(
     val nextStep: String?
 )
 
-internal data class LeadDetail(val lead: CrmLead, val events: List<CrmEvent>, val calls: List<CrmCall>)
+/** A lead's pasted WhatsApp chat: how much of it the CRM has, and what the AI read in it. */
+internal data class CrmChat(
+    val status: String,
+    val messageCount: Int,
+    val lastMessageAt: Long,
+    val summary: String?,
+    val budget: String?,
+    val configuration: String?,
+    val purpose: String?,
+    val nextStep: String?
+) {
+    companion object {
+        fun parse(json: JSONObject): CrmChat {
+            val analysis = json.optJSONObject("analysis")
+            val needs = analysis?.optJSONObject("needs")
+            return CrmChat(json.optString("status"), json.optInt("message_count"), json.optLong("last_message_at"), json.text("summary"),
+                needs?.text("budget"), needs?.text("configuration"), needs?.text("purpose"), analysis?.text("next_step"))
+        }
+    }
+}
+
+internal data class LeadDetail(val lead: CrmLead, val chat: CrmChat?, val events: List<CrmEvent>, val calls: List<CrmCall>)
 
 internal data class LookupResult(val known: Boolean, val leadId: String?, val name: String?, val masked: String?)
 
@@ -114,8 +148,44 @@ internal class EnterpriseApi private constructor(
 
     suspend fun today(): List<CrmLead> = json("GET", "/api/device/today").items().map(CrmLead::parse)
 
-    suspend fun lead(id: String): LeadDetail {
-        val detail = json("GET", "/api/device/leads/${path(id)}")
+    suspend fun dailyActivity(day: String): DailyActivity = DailyActivity.parse(
+        json("GET", "/api/device/activity?day=${Uri.encode(day)}")
+    )
+
+    suspend fun upcomingFollowUps(): Pair<List<ScheduledFollowUp>, Long> {
+        val response = json("GET", "/api/device/followups")
+        val followUps = response.items().mapNotNull { item ->
+            val id = item.text("id")?.takeIf(EnterpriseRules::isServerId) ?: return@mapNotNull null
+            val at = item.time("next_call_at") ?: return@mapNotNull null
+            ScheduledFollowUp(id, item.text("name").orEmpty(), at)
+        }
+        return followUps to response.optLong("server_time")
+    }
+
+    suspend fun leads(archived: Boolean = false): List<CrmLead> {
+        val leads = mutableListOf<CrmLead>()
+        var cursor = ""
+        while (true) {
+            val page = json("GET", "/api/device/leads?page=1&after=${Uri.encode(cursor)}" + if (archived) "&archived=1" else "")
+            leads += page.items().map(CrmLead::parse)
+            val next = page.text("next_cursor") ?: break
+            if (next <= cursor) throw Failure("The CRM returned an invalid lead page.")
+            cursor = next
+        }
+        return leads.sortedWith(compareBy<CrmLead> { it.name.lowercase() }.thenBy(CrmLead::id))
+    }
+
+    suspend fun lead(id: String): LeadDetail = leadDetail(json("GET", "/api/device/leads/${path(id)}"))
+
+    suspend fun addLead(name: String, phone: String, source: String): LeadDetail = leadDetail(
+        json("POST", "/api/device/leads", JSONObject().put("name", name).put("phone", phone).put("source", source))
+    )
+
+    /** Adds pasted WhatsApp text to the lead's chat and returns how many messages were new. */
+    suspend fun saveChat(id: String, text: String): Int =
+        json("PUT", "/api/device/leads/${path(id)}/chat", JSONObject().put("text", text)).optInt("added")
+
+    private fun leadDetail(detail: JSONObject): LeadDetail {
         val events = detail.optJSONArray("events").objects().map {
             CrmEvent(it.optString("id"), it.optString("kind"), it.optJSONObject("data"), it.optLong("created_at"), it.text("user_name"))
         }
@@ -135,21 +205,36 @@ internal class EnterpriseApi private constructor(
                 nextStep = analysis?.text("next_step")
             )
         }
-        return LeadDetail(CrmLead.parse(detail.getJSONObject("lead")), events, calls)
+        return LeadDetail(CrmLead.parse(detail.getJSONObject("lead")), detail.optJSONObject("chat")?.let(CrmChat::parse), events, calls)
     }
 
-    /** The full number, only to start the call. Callers must not store or show it. */
-    suspend fun dial(id: String): String = json("GET", "/api/device/leads/${path(id)}/dial").text("phone")
+    suspend fun archive(id: String, archived: Boolean): CrmLead =
+        CrmLead.parse(json("POST", "/api/device/leads/${path(id)}/archive", JSONObject().put("archived", archived)))
+
+    suspend fun leadStats(): LeadStats = LeadStats.parse(json("GET", "/api/device/dashboard"))
+
+    /** The full number, only to start the call or open its WhatsApp chat. Callers must not store it. */
+    suspend fun dial(id: String, whatsApp: Boolean = false): String =
+        json("GET", "/api/device/leads/${path(id)}/dial" + if (whatsApp) "?for=whatsapp" else "").text("phone")
         ?: throw Failure("No number for this lead")
 
     suspend fun stage(id: String, stage: String, lostReason: String?): CrmLead = CrmLead.parse(
         json("POST", "/api/device/leads/${path(id)}/stage", JSONObject().put("stage", stage).putOpt("lost_reason", lostReason))
     )
 
-    suspend fun note(id: String, text: String) { json("POST", "/api/device/leads/${path(id)}/note", JSONObject().put("text", text)) }
+    /** With [callId] the CRM adds the note once, even when the reply is lost and it is sent again. */
+    suspend fun note(id: String, text: String, callId: String? = null) {
+        json("POST", "/api/device/leads/${path(id)}/note", JSONObject().put("text", text).putOpt("call_id", callId))
+    }
 
-    suspend fun followUp(id: String, at: Long?): CrmLead = CrmLead.parse(
-        json("POST", "/api/device/leads/${path(id)}/followup", JSONObject().put("at", at ?: JSONObject.NULL))
+    suspend fun updateNeeds(id: String, budget: String?, configuration: String?, purpose: String?): CrmLead = CrmLead.parse(
+        json("PUT", "/api/device/leads/${path(id)}",
+            JSONObject().putOpt("budget", budget).putOpt("configuration", configuration).putOpt("purpose", purpose))
+    )
+
+    suspend fun followUp(id: String, at: Long?, reason: String?): CrmLead = CrmLead.parse(
+        json("POST", "/api/device/leads/${path(id)}/followup",
+            JSONObject().put("at", at ?: JSONObject.NULL).putOpt("reason", reason))
     )
 
     /** The rep's leads as number keys (hashes, never numbers), so calls with them are known however they were dialled. */
@@ -171,6 +256,10 @@ internal class EnterpriseApi private constructor(
             receipt.optBoolean("upload"))
     }
 
+    suspend fun saveCallDetails(callId: String, details: JSONObject): CrmLead = CrmLead.parse(
+        json("PUT", "/api/device/calls/${path(callId)}/details", details)
+    )
+
     /** Streams the recording with an exact Content-Length; the file is never loaded into memory. */
     suspend fun putRecording(callId: String, recording: Recording) {
         request("PUT", "/api/device/calls/${path(callId)}/recording", timeout = 300_000, send = { http ->
@@ -185,6 +274,10 @@ internal class EnterpriseApi private constructor(
                 }
             }
         }) { readJson(it) }
+    }
+
+    suspend fun registerPush(address: String) {
+        json("PUT", "/api/device/push", JSONObject().put("token", address))
     }
 
     suspend fun notifications(since: Long): Pair<List<CrmNotification>, Long> {
@@ -290,12 +383,12 @@ internal class EnterpriseApi private constructor(
     }
 }
 
-private fun JSONObject.text(name: String): String? =
+internal fun JSONObject.text(name: String): String? =
     if (isNull(name)) null else optString(name).takeIf(String::isNotBlank)
 
-private fun JSONObject.time(name: String): Long? = if (isNull(name)) null else optLong(name).takeIf { it > 0 }
+internal fun JSONObject.time(name: String): Long? = if (isNull(name)) null else optLong(name).takeIf { it > 0 }
 
 private fun JSONObject.items(): List<JSONObject> = optJSONArray("items").objects()
 
-private fun JSONArray?.objects(): List<JSONObject> =
+internal fun JSONArray?.objects(): List<JSONObject> =
     if (this == null) emptyList() else List(length()) { optJSONObject(it) }.filterNotNull()

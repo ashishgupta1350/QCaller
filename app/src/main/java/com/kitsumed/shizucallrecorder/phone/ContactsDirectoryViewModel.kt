@@ -19,7 +19,9 @@ import kotlinx.coroutines.withContext
 
 internal data class ContactsDirectory(
     val contacts: List<ContactNumber>,
-    val mostCalled: Result<List<FrequentContact>>?
+    val mostCalled: Result<List<FrequentContact>>?,
+    val searchOrder: List<ContactNumber> = contacts,
+    val numbers: FrequentContactIndex? = null
 )
 
 class ContactsDirectoryViewModel(application: Application) : AndroidViewModel(application) {
@@ -44,7 +46,7 @@ class ContactsDirectoryViewModel(application: Application) : AndroidViewModel(ap
             current.value = null
             return
         }
-        if (!canReadCallLog) current.update { it?.map { directory -> directory.copy(mostCalled = null) } }
+        if (!canReadCallLog) current.update { it?.map { directory -> ContactsDirectory(directory.contacts, null) } }
 
         observer = viewModelScope.launch {
             var contactRevision = 0
@@ -72,14 +74,18 @@ class ContactsDirectoryViewModel(application: Application) : AndroidViewModel(ap
                         val index = numberIndex?.let { Result.success(it) } ?: withContext(Dispatchers.Default) {
                             runCatching { FrequentContactIndex(app, rows) }
                         }.also { numberIndex = it.getOrNull() }
-                        withContext(Dispatchers.IO) { index.mapCatching { it.mostCalled(app) } }
+                        withContext(Dispatchers.IO) { index.mapCatching { it.ranking(app) } }
                     } else null
                     val previous = current.value?.getOrNull()
-                    val top = if (ranked?.isFailure == true && previous?.contacts == rows) {
-                        previous.mostCalled ?: ranked
-                    } else ranked
+                    if (ranked?.isFailure == true && previous?.contacts == rows && previous.mostCalled?.isSuccess == true) {
+                        return@collectLatest
+                    }
+                    val latest = ranked?.getOrNull()?.latest.orEmpty()
+                    val ordered = if (latest.isEmpty()) rows else withContext(Dispatchers.Default) {
+                        rows.byLastCall(latest)
+                    }
                     // Publish contacts and the matching ranking together so the list never jumps on entry.
-                    current.value = Result.success(ContactsDirectory(rows, top))
+                    current.value = Result.success(ContactsDirectory(rows, ranked?.map { it.frequent }, ordered, numberIndex))
                     lastRefresh = SystemClock.elapsedRealtime()
                 }
         }

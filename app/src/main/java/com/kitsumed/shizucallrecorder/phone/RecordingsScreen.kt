@@ -112,6 +112,7 @@ internal fun RecordingsScreen(transcriptId: String?, onTranscriptOpened: () -> U
             context.contentResolver.takePersistableUriPermission(selected, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             preferences.setPhoneRecordingFolderUri(selected)
             phoneFolder = selected
+            recordings.refresh(force = true) // Linking the same folder again must also re-read it.
         }.isFailure
     }
     fun pickPhoneFolder() {

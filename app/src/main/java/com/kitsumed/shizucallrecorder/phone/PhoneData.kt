@@ -30,7 +30,9 @@ internal data class ContactNumber(
     val normalizedNumber: String?
 )
 internal data class PhoneContactGroup(val id: Long, val title: String)
-internal data class SmsMessage(val id: Long, val address: String, val body: String, val date: Long, val sent: Boolean)
+internal data class SmsMessage(val id: Long, val address: String, val body: String, val date: Long, val sent: Boolean, val threadId: Long)
+
+internal fun List<SmsMessage>.conversationPreviews() = distinctBy { it.threadId }
 internal data class RecentCall(val id: Long, val name: String?, val number: String, val date: Long, val type: Int, val duration: Long)
 internal data class FrequentContact(val contact: ContactNumber, val count: Int)
 
@@ -49,15 +51,15 @@ internal fun displayPhoneNumber(number: String, region: String): String {
     return "$leading$first $second"
 }
 
-internal fun loadRecentCalls(context: Context): List<RecentCall> {
+internal fun loadRecentCalls(context: Context, limit: Int = 100): List<RecentCall> {
     val calls = CallLog.Calls.CONTENT_URI.buildUpon()
-        .appendQueryParameter(CallLog.Calls.LIMIT_PARAM_KEY, "100").build()
+        .appendQueryParameter(CallLog.Calls.LIMIT_PARAM_KEY, limit.toString()).build()
     return context.contentResolver.query(
         calls, arrayOf(CallLog.Calls._ID, CallLog.Calls.CACHED_NAME, CallLog.Calls.NUMBER,
             CallLog.Calls.DATE, CallLog.Calls.TYPE, CallLog.Calls.DURATION), null, null, CallLog.Calls.DEFAULT_SORT_ORDER
     )?.use { cursor ->
         buildList {
-            while (size < 100 && cursor.moveToNext()) {
+            while (size < limit && cursor.moveToNext()) {
                 add(RecentCall(cursor.getLong(0), cursor.getString(1), cursor.getString(2).orEmpty(),
                     cursor.getLong(3), cursor.getInt(4), cursor.getLong(5)))
             }
@@ -67,10 +69,12 @@ internal fun loadRecentCalls(context: Context): List<RecentCall> {
 
 internal fun deleteRecentCalls(context: Context, ids: List<Long>): Int {
     if (ids.isEmpty()) return 0
-    val arguments = ids.map(Long::toString).toTypedArray()
-    return context.contentResolver.delete(
-        CallLog.Calls.CONTENT_URI, "${CallLog.Calls._ID} IN (${arguments.joinToString(",") { "?" }})", arguments
-    )
+    return ids.chunked(500).sumOf { batch ->
+        val arguments = batch.map(Long::toString).toTypedArray()
+        context.contentResolver.delete(
+            CallLog.Calls.CONTENT_URI, "${CallLog.Calls._ID} IN (${arguments.joinToString(",") { "?" }})", arguments
+        )
+    }
 }
 
 internal fun loadContacts(context: Context, search: String): List<ContactNumber> {
@@ -87,33 +91,30 @@ internal fun loadContacts(context: Context, search: String): List<ContactNumber>
                 add(ContactNumber(cursor.getLong(0), cursor.getString(1).orEmpty().ifBlank { number }, number,
                     cursor.getLong(3), cursor.getString(4).orEmpty(), cursor.getInt(5) != 0, cursor.getString(6)))
             }
-        }
+        }.distinctBy { it.contactId to it.numberIdentity() } // The same number synced from several accounts.
     }.orEmpty()
 }
+
+private fun ContactNumber.numberIdentity(): String = normalizedNumber ?: number.filter(Char::isDigit).ifEmpty { number }
 
 internal fun matchDialedContacts(contacts: List<ContactNumber>, input: String): List<ContactNumber> {
     val digits = input.removePrefix("+")
     if (digits.isEmpty() || digits.any { it !in '0'..'9' }) return emptyList()
     val isInternational = input.startsWith('+')
 
-    return contacts.asSequence().mapNotNull { contact ->
-        val local = PhoneNumberUtils.normalizeNumber(PhoneNumberUtils.extractNetworkPortion(contact.number))
+    return contacts.asSequence().filter { contact ->
+        val local = contact.number.filter { it.isDigit() || it == '+' }
         val international = contact.normalizedNumber.orEmpty()
         val candidates = if (isInternational) listOf(international, local)
         else listOf(local.removePrefix("+"), international.removePrefix("+"))
-        val rank = when {
-            input in candidates -> 0
-            candidates.any { it.startsWith(input) } -> 1
-            !isInternational && candidates.any { digits in it } -> 2
-            else -> return@mapNotNull null
-        }
-        Triple(contact, rank, contact.normalizedNumber ?: local)
-    }.sortedBy { it.second }
-        .distinctBy { it.first.contactId to it.third }
-        .take(8)
-        .map { it.first }
+        if (isInternational) candidates.any { it.startsWith(input) }
+        else candidates.any { digits in it } || (digits.length >= 2 && matchesT9(contact.name, digits))
+    }.distinctBy { it.contactId to it.numberIdentity() }
+        .take(20)
         .toList()
 }
+
+internal data class CallRanking(val frequent: List<FrequentContact>, val latest: Map<Long, Long>)
 
 internal class FrequentContactIndex(context: Context, contacts: List<ContactNumber>) {
     private val region = phoneRegion(context)
@@ -124,32 +125,41 @@ internal class FrequentContactIndex(context: Context, contacts: List<ContactNumb
         }
     }
 
+    /** The saved contact's name, which the call log doesn't have for contacts added after the call. */
+    fun nameOf(number: String): String? = numberKey(number).takeIf(String::isNotEmpty)?.let(byNumber::get)?.name
+
     private fun numberKey(number: String): String {
         val network = PhoneNumberUtils.extractNetworkPortion(number).orEmpty()
         return PhoneNumberUtils.formatNumberToE164(network, region) ?: PhoneNumberUtils.normalizeNumber(network)
     }
 
-    fun mostCalled(context: Context): List<FrequentContact> {
-        if (byNumber.isEmpty()) return emptyList()
+    fun ranking(context: Context): CallRanking {
+        if (byNumber.isEmpty()) return CallRanking(emptyList(), emptyMap())
+        val latest = mutableMapOf<Long, Long>()
         val cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(FREQUENT_CONTACT_DAYS.toLong())
         val numberKeys = mutableMapOf<String, String>()
         // Insertion order breaks count ties in favor of the most recently dialed number or contact.
         val callsByContact = linkedMapOf<Long, MutableMap<ContactNumber, Int>>()
         context.contentResolver.query(
-            CallLog.Calls.CONTENT_URI, arrayOf(CallLog.Calls.NUMBER),
-            "${CallLog.Calls.TYPE} = ? AND ${CallLog.Calls.DATE} >= ?",
-            arrayOf(CallLog.Calls.OUTGOING_TYPE.toString(), cutoff.toString()), CallLog.Calls.DEFAULT_SORT_ORDER
+            CallLog.Calls.CONTENT_URI, arrayOf(CallLog.Calls.NUMBER, CallLog.Calls.DATE, CallLog.Calls.TYPE),
+            "${CallLog.Calls.TYPE} IN (?, ?, ?)",
+            arrayOf(CallLog.Calls.OUTGOING_TYPE, CallLog.Calls.INCOMING_TYPE, CallLog.Calls.MISSED_TYPE)
+                .map(Int::toString).toTypedArray(), CallLog.Calls.DEFAULT_SORT_ORDER
         )?.use { cursor ->
             while (cursor.moveToNext()) {
                 val number = cursor.getString(0).orEmpty()
                 val contact = byNumber[numberKeys.getOrPut(number) { numberKey(number) }] ?: continue
+                val date = cursor.getLong(1)
+                latest.putIfAbsent(contact.contactId, date)
+                if (date < cutoff || cursor.getInt(2) != CallLog.Calls.OUTGOING_TYPE) continue
                 val counts = callsByContact.getOrPut(contact.contactId) { linkedMapOf() }
                 counts[contact] = counts.getOrDefault(contact, 0) + 1
             }
         }
-        return callsByContact.values.map { numbers ->
+        val frequent = callsByContact.values.map { numbers ->
             FrequentContact(numbers.maxBy { it.value }.key, numbers.values.sum())
         }.sortedByDescending(FrequentContact::count).take(10)
+        return CallRanking(frequent, latest)
     }
 }
 
@@ -212,13 +222,23 @@ internal fun linkDuplicateContacts(context: Context, contactIds: List<Long>): Bo
     return true
 }
 
-internal fun loadSms(context: Context, limit: Int, before: SmsMessage? = null): List<SmsMessage> {
-    val selection = "${Telephony.Sms.TYPE} IN (?, ?)"
-    val args = arrayOf(Telephony.Sms.MESSAGE_TYPE_INBOX.toString(), Telephony.Sms.MESSAGE_TYPE_SENT.toString())
+internal fun loadSms(context: Context, limit: Int, before: SmsMessage? = null,
+                     thread: Long? = null, search: String = ""): List<SmsMessage> {
+    var selection = "${Telephony.Sms.TYPE} IN (?, ?)"
+    var args = arrayOf(Telephony.Sms.MESSAGE_TYPE_INBOX.toString(), Telephony.Sms.MESSAGE_TYPE_SENT.toString())
+    if (thread != null) {
+        selection += " AND ${Telephony.Sms.THREAD_ID} = ?"
+        args += thread.toString()
+    }
+    if (search.isNotBlank()) {
+        val pattern = "%" + search.trim().replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
+        selection += " AND (${Telephony.Sms.ADDRESS} LIKE ? ESCAPE '!' OR ${Telephony.Sms.BODY} LIKE ? ESCAPE '!')"
+        args += arrayOf(pattern, pattern)
+    }
     val older = " AND (${Telephony.Sms.DATE} < ? OR (${Telephony.Sms.DATE} = ? AND ${Telephony.Sms._ID} < ?))"
     return context.contentResolver.query(
         Telephony.Sms.CONTENT_URI,
-        arrayOf(Telephony.Sms._ID, Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE, Telephony.Sms.TYPE),
+        arrayOf(Telephony.Sms._ID, Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE, Telephony.Sms.TYPE, Telephony.Sms.THREAD_ID),
         if (before == null) selection else selection + older,
         if (before == null) args else args + arrayOf(before.date.toString(), before.date.toString(), before.id.toString()),
         "${Telephony.Sms.DATE} DESC, ${Telephony.Sms._ID} DESC"
@@ -226,7 +246,7 @@ internal fun loadSms(context: Context, limit: Int, before: SmsMessage? = null): 
         buildList {
             while (size < limit && cursor.moveToNext()) {
                 add(SmsMessage(cursor.getLong(0), cursor.getString(1).orEmpty(),
-                    cursor.getString(2).orEmpty(), cursor.getLong(3), cursor.getInt(4) == Telephony.Sms.MESSAGE_TYPE_SENT))
+                    cursor.getString(2).orEmpty(), cursor.getLong(3), cursor.getInt(4) == Telephony.Sms.MESSAGE_TYPE_SENT, cursor.getLong(5)))
             }
         }
     }.orEmpty()

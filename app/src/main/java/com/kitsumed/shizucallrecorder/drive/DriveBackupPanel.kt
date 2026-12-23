@@ -31,7 +31,9 @@ import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.CommonStatusCodes
+import com.kitsumed.shizucallrecorder.BuildConfig
 import com.kitsumed.shizucallrecorder.R
+import com.kitsumed.shizucallrecorder.data.AppPreferences
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -138,6 +140,9 @@ internal fun DriveBackupPanel() {
             if (current.duplicates > 0) Text(stringResource(R.string.drive_duplicates, current.duplicates))
             if (current.unavailable > 0) Text(stringResource(R.string.drive_unavailable, current.unavailable))
             current.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (!BuildConfig.LOCAL_CALL_CAPTURE && remember(current) { AppPreferences(app).getPhoneRecordingFolderUri() } == null) {
+                Text(stringResource(R.string.drive_link_folder), color = MaterialTheme.colorScheme.error)
+            }
         }
         message?.let {
             Text(stringResource(it), color = if (it == R.string.drive_test_queued) {

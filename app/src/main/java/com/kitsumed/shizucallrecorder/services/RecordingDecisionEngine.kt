@@ -12,6 +12,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.ContactsContract
+import com.kitsumed.shizucallrecorder.BuildConfig
 import com.kitsumed.shizucallrecorder.data.AppPreferences
 import com.kitsumed.shizucallrecorder.integrations.shizuku.ShizukuConnectionManager
 import com.kitsumed.shizucallrecorder.data.call.CallDirection
@@ -92,7 +93,7 @@ class RecordingDecisionEngine private constructor(context: Context) {
     }
 
     internal fun canRecord(): Boolean {
-        if (!appPreferences.isDisclaimerAccepted()) return false
+        if (!BuildConfig.LOCAL_CALL_CAPTURE || !appPreferences.isDisclaimerAccepted()) return false
         // Built-in recorder: only needs microphone access.
         if (PermissionChecks.hasMicrophonePermission(appContext)) return true
         // Fallback: Shizuku recorder, for phones where it is already set up.
@@ -113,6 +114,7 @@ class RecordingDecisionEngine private constructor(context: Context) {
      * Ends the current recording session, firing the STOP intent to [com.kitsumed.shizucallrecorder.services.recording.RecordingForegroundService].
      */
     fun endRecordingSession() {
+        if (!BuildConfig.LOCAL_CALL_CAPTURE) return
         AppLogger.d( "Ending recording session. Sending STOP INTENT to RecordingForegroundService.")
 
         val intent = Intent(appContext, RecordingForegroundService::class.java).apply {

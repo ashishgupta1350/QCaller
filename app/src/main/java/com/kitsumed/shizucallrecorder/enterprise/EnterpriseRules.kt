@@ -23,7 +23,8 @@ internal enum class UploadPolicy(val key: String) {
 internal enum class UploadDecision { Upload, Ask, Skip }
 
 internal object EnterpriseRules {
-    const val MAX_RECORDING_BYTES = 95L * 1024 * 1024
+    /** The server's limit; a larger file would be refused, so the call is sent without its audio. */
+    const val MAX_RECORDING_BYTES = 25L * 1024 * 1024
     private const val PAIR_PREFIX = "qcaller-enterprise://pair"
     private val pairCode = Regex("[0-9]{8}")
     private val serverId = Regex("[A-Za-z0-9_-]{1,80}")
@@ -97,9 +98,34 @@ internal object EnterpriseRules {
         return national.take(2) + "X".repeat(national.length - 5) + national.takeLast(3)
     }
 
+    fun initials(name: String): String = name.split(' ').mapNotNull { word -> word.firstOrNull(Char::isLetterOrDigit) }
+        .let { if (it.size > 1) "${it.first()}${it.last()}" else it.joinToString("") }.uppercase().ifEmpty { "?" }
+
+    /** Senders of a copied WhatsApp message ("[22/12, 10:05 am] +91 98123 45210: Hi") or an exported chat ("… - +91 98123 45210: Hi"). */
+    private val chatSender = Regex("(?m)^.{6,40}?(?:\\]|\\s-)\\s*(\\+[\\d\\s()\u00a0-]{8,24}):")
+
+    /** The one number that wrote in a pasted chat, or null when none or several did. */
+    fun phoneInChat(text: String): String? =
+        chatSender.findAll(text.take(50_000)).mapNotNull { normalizePhone(it.groupValues[1]) }.distinct().take(2).toList().singleOrNull()
+
+    private val chatLine = Regex("(?m)^\\[?\\d{1,4}[/.-]\\d{1,2}.{0,25}?(?:]|\\s-)\\s*[^:\\n]{1,80}:")
+
+    /** Whether copied text is WhatsApp messages, so nothing else on the clipboard is put into the chat box. */
+    fun looksLikeChat(text: String): Boolean = chatLine.containsMatchIn(text.take(5_000))
+
     /** Key for a number in the local lead cache and upload queue, so QCaller never stores the number itself. */
     fun numberKey(e164: String): String = MessageDigest.getInstance("SHA-256")
         .digest(e164.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+
+    /**
+     * When each logged call (start time and talk seconds) really ended, given that the phone went idle at [idleAt].
+     * The log leaves out ringing time, so only the call that ended last is exact.
+     */
+    fun endTimes(calls: List<Pair<Long, Long>>, idleAt: Long): List<Long> {
+        val logged = calls.map { (started, seconds) -> started + seconds * 1000 }
+        val last = logged.indexOf(logged.maxOrNull())
+        return logged.mapIndexed { index, end -> if (index == last) maxOf(end, idleAt) else end }
+    }
 
     /** Stable per call so retries are idempotent on the server. */
     fun callId(callLogId: Long, startMillis: Long): String = "c-$callLogId-$startMillis"

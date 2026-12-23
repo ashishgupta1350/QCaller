@@ -34,6 +34,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import com.kitsumed.shizucallrecorder.BuildConfig
 import com.kitsumed.shizucallrecorder.R
 import com.kitsumed.shizucallrecorder.ui.screens.RecordingSwitch
 import java.text.DateFormat
@@ -63,10 +64,14 @@ internal fun SpamProtectionPanel(screeningEnabled: Boolean) {
                 options.callerIdEnabled = it
             }
             if (enabled) {
-                Text(stringResource(if (screeningEnabled) R.string.caller_banner_description else R.string.caller_enable_screening),
+                Text(stringResource(when {
+                    !screeningEnabled -> R.string.caller_enable_screening
+                    BuildConfig.LOCAL_CALL_CAPTURE -> R.string.caller_banner_description
+                    else -> R.string.caller_standard_screening
+                }),
                     Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (screeningEnabled && !overlayAllowed) TextButton(onClick = {
+                if (BuildConfig.LOCAL_CALL_CAPTURE && screeningEnabled && !overlayAllowed) TextButton(onClick = {
                     val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                         Uri.fromParts("package", context.packageName, null))
                     if (!context.openIntent(intent)) context.openIntent(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))

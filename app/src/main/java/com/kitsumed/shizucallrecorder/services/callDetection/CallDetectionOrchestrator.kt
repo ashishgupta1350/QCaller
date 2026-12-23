@@ -11,6 +11,7 @@ package com.kitsumed.shizucallrecorder.services.callDetection
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
+import com.kitsumed.shizucallrecorder.BuildConfig
 import com.kitsumed.shizucallrecorder.data.AppPreferences
 import com.kitsumed.shizucallrecorder.utils.AppLogger
 
@@ -28,6 +29,12 @@ class CallDetectionOrchestrator(private val context: Context) {
      * Synchronizes manifest components with the preferred user settings and hardware API restrictions.
      */
     fun syncComponents() {
+        if (!BuildConfig.LOCAL_CALL_CAPTURE) {
+            val phoneState = CallDetectionMode.PhoneState
+            if (prefs.getCallDetectionMode() != phoneState) prefs.setCallDetectionMode(phoneState)
+            setComponentState(phoneState.componentClassName, true)
+            return
+        }
         var activeMode = prefs.getCallDetectionMode()
         // InCallService detection needs the MANAGE_ONGOING_CALLS app-op, which only Shizuku/ADB can grant.
         // Without it Telecom never binds that service and calls go unnoticed, so fall back to PhoneState

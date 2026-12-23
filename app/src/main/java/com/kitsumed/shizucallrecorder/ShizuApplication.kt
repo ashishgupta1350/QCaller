@@ -9,7 +9,9 @@
 package com.kitsumed.shizucallrecorder
 
 import android.app.Application
+import com.kitsumed.shizucallrecorder.data.AppPreferences
 import com.kitsumed.shizucallrecorder.drive.DriveBackup
+import com.kitsumed.shizucallrecorder.enterprise.EnterprisePush
 import com.kitsumed.shizucallrecorder.phone.DailyStatisticsWorker
 import com.kitsumed.shizucallrecorder.services.callDetection.CallDetectionOrchestrator
 import com.kitsumed.shizucallrecorder.system.storage.RecordingStorage
@@ -22,9 +24,12 @@ class ShizuApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         AppLogger.init(applicationContext)
+        runCatching { AppPreferences(this).repeatSetupAfterRestore(this) }
+            .onFailure { AppLogger.w("Could not check for restored settings", it) }
         RecordingStorage.prepare(applicationContext)
         DriveBackup.restore(this)
         DailyStatisticsWorker.schedule(this)
+        runCatching { EnterprisePush.start(this) }.onFailure { AppLogger.w("Could not start instant alerts", it) }
         // Sync configurations down to PackageManager mapping immediately on launch
         CallDetectionOrchestrator(applicationContext).syncComponents()
     }

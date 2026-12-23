@@ -10,6 +10,7 @@ package com.kitsumed.shizucallrecorder.services.callDetection.phoneState
 
 import android.content.Context
 import android.telephony.TelephonyManager
+import com.kitsumed.shizucallrecorder.BuildConfig
 import com.kitsumed.shizucallrecorder.data.AppPreferences
 import com.kitsumed.shizucallrecorder.data.call.CallDirection
 import com.kitsumed.shizucallrecorder.data.call.RawCallData
@@ -198,11 +199,13 @@ class PhoneStateSessionManager private constructor(context: Context) {
                 AppLogger.d( "Phone state is now idle (call ended). Sending ending recording service...")
                 RecordingDecisionEngine.getInstance(appContext).endRecordingSession()
                 session.clear()
-                // QCaller Enterprise: queue the call for the CRM (and show its after-call sheet).
-                Enterprise.callEndedFromPhoneState(appContext)
             }
+            // QCaller Enterprise: queue the call for the CRM (and show its after-call sheet). This doesn't depend on the
+            // session above, which is lost when Android closes QCaller during the call.
+            Enterprise.callEndedFromPhoneState(appContext)
             return
         }
+        Enterprise.callStartedFromPhoneState(appContext)
 
         // 2. Launch the Coroutine for RINGING or OFFHOOK
         // Canceling the previous job for the verification window logic
@@ -241,6 +244,9 @@ class PhoneStateSessionManager private constructor(context: Context) {
                 session.currentMetadata = RawCallData(normalizedNumber, direction)
             }
         }
+
+        // Everything below only serves QCaller's own recorder. Without it, don't probe the audio mode during a call.
+        if (!BuildConfig.LOCAL_CALL_CAPTURE) return
 
         // 4. Handle OFFHOOK (now in a call) + The Verification Window (Non-blocking delay)
         if (state == TelephonyManager.CALL_STATE_OFFHOOK) {

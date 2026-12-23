@@ -64,9 +64,12 @@ internal class StatisticsRepository(private val context: Context) {
             val zone = ZoneId.systemDefault()
             val directory = File(context.noBackupFilesDir, "statistics-v1")
             val file = AtomicFile(File(directory, "${period.start}-${period.monthly}-${zone.id.replace('/', '_')}-${access.messages}-${access.calls}.json"))
-            if (!refresh) read(file)?.let { return@withLock it }
             val start = period.start.atStartOfDay(zone).toInstant().toEpochMilli()
             val end = period.end.atStartOfDay(zone).toInstant().toEpochMilli()
+            // A report made before its period ended is incomplete, so it is only reused for a moment.
+            if (!refresh) read(file)?.let {
+                if (it.updatedAt >= end || System.currentTimeMillis() - it.updatedAt < TimeUnit.MINUTES.toMillis(2)) return@withLock it
+            }
             val messages = if (access.messages) readProvider { messages(start, end, period.monthly) } else null
             val calls = if (access.calls) readProvider { calls(start, end) } else null
             currentCoroutineContext().ensureActive()
@@ -210,12 +213,12 @@ internal suspend fun loadStatisticsMessages(context: Context, ids: List<Long>): 
     buildMap {
         ids.chunked(100).forEach { batch ->
             currentCoroutineContext().ensureActive()
-            context.contentResolver.query(Sms.CONTENT_URI, arrayOf(Sms._ID, Sms.ADDRESS, Sms.BODY, Sms.DATE),
+            context.contentResolver.query(Sms.CONTENT_URI, arrayOf(Sms._ID, Sms.ADDRESS, Sms.BODY, Sms.DATE, Sms.THREAD_ID),
                 "${Sms._ID} IN (${batch.joinToString(",") { "?" }})", batch.map(Long::toString).toTypedArray(), null
             )?.use { cursor ->
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(0)
-                    put(id, SmsMessage(id, cursor.getString(1).orEmpty(), cursor.getString(2).orEmpty(), cursor.getLong(3), false))
+                    put(id, SmsMessage(id, cursor.getString(1).orEmpty(), cursor.getString(2).orEmpty(), cursor.getLong(3), false, cursor.getLong(4)))
                 }
             }
         }

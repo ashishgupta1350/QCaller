@@ -33,6 +33,7 @@ import android.widget.TextView
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.NotificationCompat
+import com.kitsumed.shizucallrecorder.BuildConfig
 import com.kitsumed.shizucallrecorder.R
 
 internal enum class CallerRisk(@param:StringRes val heading: Int, val flagged: Boolean) {
@@ -91,7 +92,8 @@ internal object CallerIdBanner {
         return overlay(app, caller, CallButtons(open, action))
     }
 
-    private fun canShowOverlay(context: Context) = Settings.canDrawOverlays(context) &&
+    private fun canShowOverlay(context: Context) =
+        BuildConfig.LOCAL_CALL_CAPTURE && Settings.canDrawOverlays(context) &&
         context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != true
 
     private data class CallButtons(val open: () -> Unit, val action: (CallAction) -> Unit)

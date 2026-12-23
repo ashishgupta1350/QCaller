@@ -20,10 +20,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.kitsumed.shizucallrecorder.enterprise.Enterprise
 import com.kitsumed.shizucallrecorder.enterprise.EnterpriseRules
+import com.kitsumed.shizucallrecorder.enterprise.EnterpriseSession
 import com.kitsumed.shizucallrecorder.phone.CallEndedNotice
 import com.kitsumed.shizucallrecorder.transcription.ACTION_OPEN_TRANSCRIPT
 import com.kitsumed.shizucallrecorder.transcription.EXTRA_TRANSCRIPT_ID
 import com.kitsumed.shizucallrecorder.transcription.TranscriptStore
+import kotlinx.coroutines.flow.update
 
 internal sealed interface AppRoute {
     data class Dial(val number: String) : AppRoute
@@ -40,6 +42,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!EnterpriseSession.get(this).enabled.value && savedInstanceState == null) Enterprise.cancelBackgroundWork(this)
         if (savedInstanceState?.getBoolean("route_handled") != true) readRoute(intent)
         enableEdgeToEdge()
         setContent { AppNavigationScreen(route, onRouteHandled = { route = null }) }
@@ -73,6 +76,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun readRoute(intent: Intent) {
+        if (!EnterpriseSession.get(this).enabled.value && (intent.data?.scheme == Enterprise.PAIR_SCHEME ||
+                intent.action == Enterprise.ACTION_OPEN_LEAD)) return
         if (intent.action == Intent.ACTION_VIEW && intent.data?.scheme == Enterprise.PAIR_SCHEME) {
             route = intent.dataString?.takeIf { EnterpriseRules.parsePairLink(it) != null }?.let(AppRoute::PairCompany)
             return
@@ -86,6 +91,10 @@ class MainActivity : AppCompatActivity() {
             ACTION_OPEN_UPDATES -> AppRoute.Updates
             ACTION_OPEN_TRANSCRIPT -> intent.getStringExtra(EXTRA_TRANSCRIPT_ID)
                 ?.takeIf(TranscriptStore::isId)?.let(AppRoute::Transcript)
+            Enterprise.ACTION_AFTER_CALL -> {
+                Enterprise.sheetRequests.update { it + 1 }
+                null
+            }
             Enterprise.ACTION_OPEN_LEAD -> intent.getStringExtra(Enterprise.EXTRA_LEAD_ID)
                 ?.takeIf(EnterpriseRules::isServerId)?.let(AppRoute::CrmLead)
             else -> null

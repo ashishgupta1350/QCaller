@@ -74,12 +74,22 @@ internal fun Context.openCallIntent(action: String, scheme: String, number: Stri
 
 @android.annotation.SuppressLint("MissingPermission")
 internal fun Context.placePhoneCall(number: String): Boolean {
-    if (!isDefaultPhoneApp()) return openCallIntent(Intent.ACTION_CALL, "tel", number)
-    return runCatching {
+    // A second tap while the first call is still being set up would start a competing call.
+    val now = android.os.SystemClock.elapsedRealtime()
+    if (lastPlacedCall != 0L && now - lastPlacedCall < 2_000) return true
+    PhoneCalls.calls.value.firstOrNull(PhoneCall::settingUp)?.let {
+        PhoneCalls.open(it.id)
+        return true
+    }
+    val placed = if (!isDefaultPhoneApp()) openCallIntent(Intent.ACTION_CALL, "tel", number) else runCatching {
         getSystemService(android.telecom.TelecomManager::class.java)
             .placeCall(Uri.fromParts("tel", number, null), android.os.Bundle.EMPTY)
     }.isSuccess
+    if (placed) lastPlacedCall = now
+    return placed
 }
+
+private var lastPlacedCall = 0L
 
 internal fun Context.openOtherDialer(number: String): Boolean {
     val intent = Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null))

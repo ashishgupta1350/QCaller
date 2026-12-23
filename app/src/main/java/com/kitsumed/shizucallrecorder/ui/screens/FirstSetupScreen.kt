@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.kitsumed.shizucallrecorder.BuildConfig
 import com.kitsumed.shizucallrecorder.R
 import com.kitsumed.shizucallrecorder.data.AppPreferences
 import com.kitsumed.shizucallrecorder.integrations.shizuku.ShizukuConnectionManager
@@ -85,7 +86,9 @@ internal fun FirstSetupScreen(
     var shizukuDenied by rememberSaveable { mutableStateOf(false) }
     var folderRejected by rememberSaveable { mutableStateOf(false) }
     var detectionFailed by rememberSaveable { mutableStateOf(false) }
-    val hasRecorder = ShizukuConnectionManager.isAvailable()
+    val hasRecorder = BuildConfig.LOCAL_CALL_CAPTURE && ShizukuConnectionManager.isAvailable()
+    val afterPermissions = if (BuildConfig.LOCAL_CALL_CAPTURE) SetupStep.CallerBanner else SetupStep.CallNotifications
+    val afterScreening = if (BuildConfig.LOCAL_CALL_CAPTURE) SetupStep.Shizuku else SetupStep.Finish
     val reviewCallNotifications = Build.MANUFACTURER.equals("oneplus", ignoreCase = true) ||
         Build.MANUFACTURER.equals("oppo", ignoreCase = true)
 
@@ -96,7 +99,7 @@ internal fun FirstSetupScreen(
     }
 
     val runtime = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        advance(SetupStep.CallerBanner)
+        advance(afterPermissions)
     }
     val dialer = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         advance(SetupStep.Permissions)
@@ -109,7 +112,7 @@ internal fun FirstSetupScreen(
         onRefresh()
     }
     val screening = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        advance(SetupStep.Shizuku)
+        advance(afterScreening)
     }
     val recordingSwitch = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         onRefresh()
@@ -125,7 +128,7 @@ internal fun FirstSetupScreen(
         if (folderRejected) launched = null else advance(SetupStep.Detection)
     }
 
-    DisposableEffect(Unit) {
+    if (BuildConfig.LOCAL_CALL_CAPTURE) DisposableEffect(Unit) {
         val changed = Shizuku.OnBinderReceivedListener { onRefresh() }
         val disconnected = Shizuku.OnBinderDeadListener { onRefresh() }
         val permission = Shizuku.OnRequestPermissionResultListener { _, result ->
@@ -143,6 +146,13 @@ internal fun FirstSetupScreen(
     }
 
     LaunchedEffect(step, status.shizukuRunning, status.shizukuPermissionGranted, status.audioCaptureAvailable, status.recordingSwitchEnabled) {
+        if (!BuildConfig.LOCAL_CALL_CAPTURE && step in setOf(
+                SetupStep.CallerBanner, SetupStep.Shizuku, SetupStep.Battery, SetupStep.Folder, SetupStep.Detection
+            )
+        ) {
+            advance(SetupStep.Finish)
+            return@LaunchedEffect
+        }
         if (step == SetupStep.Shizuku && status.shizukuRunning && status.shizukuPermissionGranted) {
             if (status.audioCaptureAvailable || status.microphoneGranted) {
                 advance(SetupStep.Battery)
@@ -169,13 +179,15 @@ internal fun FirstSetupScreen(
                     add(Manifest.permission.WRITE_CONTACTS)
                     add(Manifest.permission.READ_CALL_LOG)
                     add(Manifest.permission.WRITE_CALL_LOG)
-                    add(Manifest.permission.READ_SMS)
-                    add(Manifest.permission.RECEIVE_SMS)
                     add(Manifest.permission.READ_PHONE_STATE)
-                    add(Manifest.permission.RECORD_AUDIO)
+                    if (BuildConfig.LOCAL_CALL_CAPTURE) {
+                        add(Manifest.permission.READ_SMS)
+                        add(Manifest.permission.RECEIVE_SMS)
+                        add(Manifest.permission.RECORD_AUDIO)
+                    }
                     if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
                 }.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
-                if (permissions.isEmpty()) advance(SetupStep.CallerBanner) else {
+                if (permissions.isEmpty()) advance(afterPermissions) else {
                     launched = step
                     runtime.launch(permissions.toTypedArray())
                 }
@@ -185,11 +197,11 @@ internal fun FirstSetupScreen(
             SetupStep.Screening -> {
                 val roles = context.getSystemService(RoleManager::class.java)
                 if (roles == null || !roles.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING) ||
-                    roles.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)) advance(SetupStep.Shizuku)
+                    roles.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)) advance(afterScreening)
                 else {
                     launched = step
                     if (runCatching { screening.launch(roles.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING)) }.isFailure) {
-                        advance(SetupStep.Shizuku)
+                        advance(afterScreening)
                     }
                 }
             }
@@ -270,8 +282,10 @@ internal fun FirstSetupScreen(
                 when (step) {
                     SetupStep.Intro -> {
                         SetupLine(Icons.Outlined.Call, R.string.setup_phone_title, R.string.setup_phone_body)
-                        SetupLine(Icons.Outlined.Sms, R.string.sms_title, R.string.setup_sms_body)
-                        SetupLine(Icons.Outlined.GraphicEq, R.string.setup_recorder_title, R.string.setup_recording_body)
+                        if (BuildConfig.LOCAL_CALL_CAPTURE) {
+                            SetupLine(Icons.Outlined.Sms, R.string.sms_title, R.string.setup_sms_body)
+                            SetupLine(Icons.Outlined.GraphicEq, R.string.setup_recorder_title, R.string.setup_recording_body)
+                        }
                         SetupLine(Icons.Outlined.Shield, R.string.setup_screening_title, R.string.setup_screening_body)
                         Spacer(Modifier.height(8.dp))
                         Text(stringResource(R.string.setup_consent), style = MaterialTheme.typography.bodyMedium)
@@ -286,7 +300,7 @@ internal fun FirstSetupScreen(
                             SetupStep.DefaultPhone -> R.string.settings_default_phone_prompt
                             SetupStep.Screening -> R.string.setup_screening_body
                             SetupStep.Battery -> R.string.setup_battery_body
-                            else -> R.string.setup_access_body
+                            else -> if (BuildConfig.LOCAL_CALL_CAPTURE) R.string.setup_access_body else R.string.setup_standard_access_body
                         }))
                     }
                     SetupStep.CallerBanner -> {
@@ -353,7 +367,11 @@ internal fun FirstSetupScreen(
                     }
                     SetupStep.Detection -> Text(stringResource(R.string.setup_checking_recording))
                     SetupStep.Finish -> {
-                        Text(stringResource(if (recordingReady) R.string.setup_ready_body else R.string.setup_finish_body))
+                        Text(stringResource(when {
+                            !BuildConfig.LOCAL_CALL_CAPTURE -> R.string.setup_standard_finish_body
+                            recordingReady -> R.string.setup_ready_body
+                            else -> R.string.setup_finish_body
+                        }))
                         Spacer(Modifier.height(14.dp))
                         Button(onClick = {
                             preferences.finishFirstSetup()

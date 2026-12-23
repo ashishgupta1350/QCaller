@@ -96,6 +96,16 @@ private fun RecordingSettings(
     onRecordings: () -> Unit,
     onChange: () -> Unit
 ) {
+    if (!BuildConfig.LOCAL_CALL_CAPTURE) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp)) {
+            Text(stringResource(R.string.settings_standard_recording_body),
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton(onClick = onRecordings) {
+                Text(stringResource(R.string.settings_open_phone_recordings))
+            }
+        }
+        return
+    }
     val context = LocalContext.current
     var incoming by remember { mutableStateOf(preferences.isAutoRecordIncomingEnabled()) }
     var outgoing by remember { mutableStateOf(preferences.isAutoRecordOutgoingEnabled()) }

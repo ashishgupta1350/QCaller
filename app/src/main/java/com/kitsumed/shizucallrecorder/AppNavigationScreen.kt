@@ -58,6 +58,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kitsumed.shizucallrecorder.data.AppPreferences
 import com.kitsumed.shizucallrecorder.enterprise.EnterpriseAfterCall
+import com.kitsumed.shizucallrecorder.enterprise.EnterpriseSession
+import com.kitsumed.shizucallrecorder.phone.PhoneTone
+import androidx.compose.ui.platform.LocalContext
 import com.kitsumed.shizucallrecorder.phone.PhoneScreen
 import com.kitsumed.shizucallrecorder.phone.CardScanner
 import com.kitsumed.shizucallrecorder.phone.CallNavigationStatus
@@ -86,6 +89,7 @@ internal fun AppNavigationScreen(route: AppRoute? = null, onRouteHandled: () -> 
     val status by recorder.onboardingStatus.collectAsStateWithLifecycle()
     val updateTrigger by settings.updateTrigger.collectAsStateWithLifecycle()
     val preferences = settings.preferences
+    val crmEnabled by EnterpriseSession.get(LocalContext.current).enabled.collectAsStateWithLifecycle()
     val theme = remember(updateTrigger) {
         preferences.getThemeMode() to preferences.isDynamicColorEnabled()
     }
@@ -96,7 +100,7 @@ internal fun AppNavigationScreen(route: AppRoute? = null, onRouteHandled: () -> 
     }
     LaunchedEffect(updateTrigger) { recorder.refresh() }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { recorder.refresh() }
-    DisposableEffect(recorder) {
+    if (BuildConfig.LOCAL_CALL_CAPTURE) DisposableEffect(recorder) {
         val received = Shizuku.OnBinderReceivedListener { recorder.refresh() }
         val died = Shizuku.OnBinderDeadListener { recorder.refresh() }
         Shizuku.addBinderReceivedListenerSticky(received)
@@ -119,15 +123,21 @@ internal fun AppNavigationScreen(route: AppRoute? = null, onRouteHandled: () -> 
     var transcriptId by rememberSaveable { mutableStateOf<String?>(null) }
     var crmLead by rememberSaveable { mutableStateOf<String?>(null) }
     var pairLink by rememberSaveable { mutableStateOf<String?>(null) }
+    val destinations = if (BuildConfig.LOCAL_CALL_CAPTURE || BuildConfig.PERSONAL) {
+        listOf(Destination.Phone, Destination.Sms, Destination.Statistics)
+    } else listOf(Destination.Phone, Destination.Statistics)
     LaunchedEffect(Unit) {
         // A task saved by an earlier APK can still restore the old bottom-tab destination.
         if (tab == Destination.Recordings) {
             tab = Destination.Phone
             settingsPage = ArchiveSettingsPage.Recordings
         }
+        if (tab !in destinations) tab = Destination.Phone
+        if (!crmEnabled && settingsPage == ArchiveSettingsPage.Company) settingsPage = null
         // Users who finished setup before the built-in recorder existed never saw its microphone and
         // recording-switch steps. Show the recording setup once on launch so recording starts working.
-        if (setupFinished && !status.recorderReady && !preferences.isBuiltInRecorderPrompted()) {
+        if (BuildConfig.LOCAL_CALL_CAPTURE && setupFinished &&
+            !status.recorderReady && !preferences.isBuiltInRecorderPrompted()) {
             preferences.setBuiltInRecorderPrompted()
             settingsPage = ArchiveSettingsPage.Recording
             repeatSetup = true
@@ -200,8 +210,8 @@ internal fun AppNavigationScreen(route: AppRoute? = null, onRouteHandled: () -> 
                         }
                         Column(Modifier.weight(1f)) {
                             Text(stringResource(currentSettings?.title ?: tab.title),
-                                style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                style = if (showSettings) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.SemiBold, maxLines = if (showSettings) 2 else 1, overflow = TextOverflow.Ellipsis)
                             if (!showSettings && tab == Destination.Phone && preferences.getPhoneRecordingFolderUri() == null) {
                                 Text(
                                     stringResource(R.string.phone_recorder_unlinked_label),
@@ -238,12 +248,19 @@ internal fun AppNavigationScreen(route: AppRoute? = null, onRouteHandled: () -> 
             },
             bottomBar = {
                 if (!showSettings) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                    listOf(Destination.Phone, Destination.Sms, Destination.Statistics).forEach { item ->
+                    destinations.forEach { item ->
+                        val tone = when (item) {
+                            Destination.Phone -> PhoneTone.Jade
+                            Destination.Sms -> PhoneTone.Blue
+                            Destination.Statistics -> PhoneTone.Plum
+                            Destination.Recordings -> PhoneTone.Clay
+                        }
                         NavigationBarItem(
                             selected = tab == item,
                             onClick = { tab = item },
                             icon = { Icon(item.icon, null, Modifier.size(23.dp)) },
-                            colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primaryContainer),
+                            colors = NavigationBarItemDefaults.colors(indicatorColor = tone.tint,
+                                selectedIconColor = tone.ink, selectedTextColor = tone.ink, unselectedIconColor = tone.ink),
                             label = {
                                 Text(stringResource(item.label), style = MaterialTheme.typography.labelMedium,
                                     maxLines = 1)
@@ -273,7 +290,7 @@ internal fun AppNavigationScreen(route: AppRoute? = null, onRouteHandled: () -> 
                             onCrmLeadHandled = { crmLead = null },
                             onCompanySettings = { settingsPage = ArchiveSettingsPage.Company }
                         )
-                        Destination.Sms -> MessagesHome()
+                        Destination.Sms -> if (Destination.Sms in destinations) MessagesHome()
                         Destination.Recordings -> Unit // Migrated from saved task state in the effect above.
                         Destination.Statistics -> StatisticsScreen()
                     }
@@ -281,6 +298,6 @@ internal fun AppNavigationScreen(route: AppRoute? = null, onRouteHandled: () -> 
             }
         }
         if (scanCard) CardScanner(onClose = { scanCard = false })
-        EnterpriseAfterCall()
+        if (crmEnabled) EnterpriseAfterCall()
     }
 }

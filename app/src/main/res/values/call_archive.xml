@@ -71,6 +71,7 @@
     <string name="setup_get_started">Continue setup</string>
     <string name="setup_access_title">Phone access</string>
     <string name="setup_access_body">Review Android’s permission prompts to enable calls, contacts, recents, messages, and recording notifications.</string>
+    <string name="setup_standard_access_body">Review Android’s permission prompts for calls, contacts, recents, and notifications.</string>
     <string name="setup_screening_title">Spam screening</string>
     <string name="setup_screening_body">Choose QCaller to screen incoming calls using your blocklist.</string>
     <string name="setup_battery_title">Background recording</string>
@@ -94,6 +95,9 @@
     <string name="setup_ready_body">New calls are recorded automatically according to your recording settings. Find them under Recordings.</string>
     <string name="setup_finish_title">Finish setup</string>
     <string name="setup_finish_body">You can start using the features you allowed. Automatic recording is unavailable with this phone’s current setup.</string>
+    <string name="setup_standard_finish_body">You can now use QCaller and pair it with your company workspace.</string>
+    <string name="settings_standard_recording_body">Use your phone’s recorder for new recordings. Link its folder here to view and play the files.</string>
+    <string name="caller_standard_screening">Android can screen calls when QCaller is selected as the call screening app.</string>
     <string name="setup_open_app">Open QCaller</string>
     <string name="setup_system_settings">Open Android app permissions</string>
     <string name="setup_manage_access">Permissions and setup</string>

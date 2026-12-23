@@ -116,7 +116,9 @@ class RecordingTranscriptsViewModel(application: Application) : AndroidViewModel
                     base.copy(summary = summary)
                 } else base
                 selection.value = TranscriptDialogState(recording, phase, showTranscript)
-                if (!showTranscript && !ignoreFinished && enqueue == null && phase is TranscriptPhase.Confirm &&
+                // A transcription cancelled from its notification must not start again by itself.
+                val cancelled = finished?.state == WorkInfo.State.CANCELLED
+                if (!showTranscript && !ignoreFinished && !cancelled && enqueue == null && phase is TranscriptPhase.Confirm &&
                     (!phase.gemini || transcriptionConsent.getBoolean("gemini", false)) &&
                     (!phase.groq || (transcriptionConsent.getBoolean("groq", false) &&
                         transcriptionConsent.getBoolean(GROQ_SUMMARY_CONSENT, false)))
