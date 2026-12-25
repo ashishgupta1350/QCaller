@@ -39,10 +39,12 @@ internal data class CrmLead(
     val createdAt: Long? = null,
     /** When the lead's WhatsApp chat was last opened from QCaller. */
     val lastWhatsAppAt: Long? = null,
-    /** Only sent to owners and managers. Shown, never stored on the phone. */
+    /** The full number, sent to everyone who can see the lead. Shown, never stored on the phone. */
     val phone: String? = null,
     /** Hidden from the lists since then. */
-    val archivedAt: Long? = null
+    val archivedAt: Long? = null,
+    /** The Meta lead form it came from, e.g. "Invert | App Development". */
+    val formName: String? = null
 ) {
     companion object {
         fun parse(json: JSONObject) = CrmLead(
@@ -65,7 +67,8 @@ internal data class CrmLead(
             createdAt = json.time("created_at"),
             lastWhatsAppAt = json.time("last_whatsapp_at"),
             phone = json.text("phone"),
-            archivedAt = json.time("archived_at")
+            archivedAt = json.time("archived_at"),
+            formName = json.text("form_name")
         )
     }
 }
@@ -237,17 +240,17 @@ internal class EnterpriseApi private constructor(
             JSONObject().put("at", at ?: JSONObject.NULL).putOpt("reason", reason))
     )
 
-    /** The rep's leads as number keys (hashes, never numbers), so calls with them are known however they were dialled. */
+    /** The rep's leads as number keys, so calls with them are known however they were dialled, with the number for display. */
     suspend fun leadKeys(): List<CachedLead> = json("GET", "/api/device/lead-keys").items().mapNotNull { item ->
         val key = item.text("key")?.takeIf { it.length == 64 } ?: return@mapNotNull null
-        CachedLead(key, true, item.text("lead_id")?.takeIf(EnterpriseRules::isServerId), item.text("name"), item.text("phone_masked"))
+        CachedLead(key, true, item.text("lead_id")?.takeIf(EnterpriseRules::isServerId), item.text("name"), item.text("phone") ?: item.text("phone_masked"))
     }
 
     suspend fun lookup(phone: String): LookupResult {
         val result = json("POST", "/api/device/lookup", JSONObject().put("phone", phone))
         val lead = result.optJSONObject("lead")
         return LookupResult(result.optBoolean("known"), lead?.text("id")?.takeIf(EnterpriseRules::isServerId),
-            lead?.text("name"), lead?.text("phone_masked"))
+            lead?.text("name"), lead?.text("phone") ?: lead?.text("phone_masked"))
     }
 
     suspend fun postCall(body: JSONObject): CallReceipt {

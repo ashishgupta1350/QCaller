@@ -28,6 +28,23 @@ class EnterpriseRulesTest {
     }
 
     @Test
+    fun onlyAnsweredLeadCallsAskForDetails() {
+        assertTrue(EnterpriseRules.needsReview(answered = true, isCrmLead = true, decision = UploadDecision.Upload))
+        assertFalse(EnterpriseRules.needsReview(answered = false, isCrmLead = true, decision = UploadDecision.Upload))
+        assertFalse(EnterpriseRules.needsReview(answered = true, isCrmLead = false, decision = UploadDecision.Upload))
+        assertFalse(EnterpriseRules.needsReview(answered = true, isCrmLead = false, decision = UploadDecision.Ask))
+        assertFalse(EnterpriseRules.needsReview(answered = true, isCrmLead = false, decision = UploadDecision.Skip))
+    }
+
+    @Test
+    fun formTagKeepsThePartAfterTheLastBar() {
+        assertEquals("App Development", EnterpriseRules.formTag("Invert | App Development"))
+        assertEquals("Delhi NCR Ads Callback", EnterpriseRules.formTag("Delhi NCR Ads Callback"))
+        assertNull(EnterpriseRules.formTag(" | "))
+        assertNull(EnterpriseRules.formTag(null))
+    }
+
+    @Test
     fun masksFirstTwoAndLastThreeDigits() {
         assertEquals("98XXXXX210", EnterpriseRules.maskPhone("+919812345210"))
         assertEquals("44XXXXXXX958", EnterpriseRules.maskPhone("+442079460958"))

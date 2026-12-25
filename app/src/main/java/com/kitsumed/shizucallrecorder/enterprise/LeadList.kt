@@ -2,6 +2,7 @@ package com.kitsumed.shizucallrecorder.enterprise
 
 import android.content.Context
 import android.text.format.DateUtils
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -195,7 +196,7 @@ internal object LeadMessage {
     }
 }
 
-/** The full number for owners and managers. Reps only ever get the masked one. */
+/** The full number, for everyone (the masked one only if an older CRM sends no number). */
 internal fun CrmLead.shownPhone(context: Context): String? =
     phone?.let { displayPhoneNumber(it.removePrefix("+91"), phoneRegion(context)) } ?: phoneMasked
 
@@ -254,6 +255,7 @@ internal fun LeadRowCard(
                     lead.shownPhone(context)?.let {
                         Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 1)
                     }
+                    FormTag(lead.formName)
                 }
                 lead.createdAt?.let { at ->
                     val spoken = stringResource(R.string.enterprise_came_in, spokenAge(at, now))
@@ -278,6 +280,17 @@ internal fun LeadRowCard(
             }
             footer?.invoke()
         }
+    }
+}
+
+/** A small tag naming the Meta lead form the lead came from, so app and marketing leads are told apart at a glance. */
+@Composable
+internal fun FormTag(formName: String?) {
+    val tag = EnterpriseRules.formTag(formName) ?: return
+    Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surface, contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        Text(tag, Modifier.padding(horizontal = 8.dp, vertical = 2.dp), style = MaterialTheme.typography.labelMedium, maxLines = 1,
+            overflow = TextOverflow.Ellipsis)
     }
 }
 

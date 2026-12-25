@@ -30,6 +30,8 @@ import androidx.work.workDataOf
 import com.kitsumed.shizucallrecorder.MainActivity
 import com.kitsumed.shizucallrecorder.R
 import com.kitsumed.shizucallrecorder.data.call.CallDirection
+import com.kitsumed.shizucallrecorder.phone.displayPhoneNumber
+import com.kitsumed.shizucallrecorder.phone.phoneRegion
 import com.kitsumed.shizucallrecorder.system.storage.RecordingStorage
 import com.kitsumed.shizucallrecorder.utils.AppLogger
 import java.util.concurrent.TimeUnit
@@ -46,7 +48,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** How a CRM lead's number is shown to the rep: the lead name and, for reps, only the masked number. */
+/** How a CRM lead is shown on QCaller's screens: its name. [masked] is always null now: everyone sees the full number. */
 internal data class LeadIdentity(val name: String?, val masked: String?)
 
 /** Choices from the after-call sheet. [sendToCrm] is null when the policy already decided. */
@@ -90,8 +92,10 @@ internal object Enterprise {
     private const val CALL_STARTED = "started"
     private const val CALL_HANDLED = "handled"
     private val callEndLock = Mutex()
-    /** Counts taps on the after-call notification, which bring back sheets the rep had closed. */
+    /** Counts taps on the after-call notification, which bring back the review list the rep had closed. */
     val sheetRequests = MutableStateFlow(0)
+    /** Counts taps on "Review calls", which opens the list of recent lead calls. */
+    val reviewRequests = MutableStateFlow(0)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val online = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
@@ -207,19 +211,15 @@ internal object Enterprise {
         }
     }
 
-    // ---- Masking ----
+    // ---- Lead names on QCaller's screens ----
 
-    /**
-     * Lead name and masked number for a number that belongs to a cached CRM lead. Masking applies to reps only.
-     * Limitation: Android's own call log (and the system dialer, if QCaller isn't the default phone app) still
-     * stores and can show the real number; QCaller only controls its own screens and notifications.
-     */
+    /** Lead name for a number that belongs to a cached CRM lead. Numbers are no longer masked, for reps either. */
     fun identity(context: Context, number: String?): LeadIdentity? {
-        val account = EnterpriseSession.get(context).account.value ?: return null
+        EnterpriseSession.get(context).account.value ?: return null
         val e164 = EnterpriseRules.normalizePhone(number) ?: return null
         val lead = runCatching { EnterpriseStore.get(context).lead(EnterpriseRules.numberKey(e164)) }.getOrNull() ?: return null
         if (lead.name == null) return null
-        return LeadIdentity(lead.name, if (account.isRep) lead.masked ?: EnterpriseRules.maskPhone(e164) else null)
+        return LeadIdentity(lead.name, null)
     }
 
     /** Looks up an incoming caller once. Returns true when a lead name became available. */
@@ -399,15 +399,18 @@ internal object Enterprise {
         val cached = store.lead(key)
         val isLead = dialedLead != null || cached?.known == true
         val policy = account.settings?.policy ?: UploadPolicy.Choose
-        val decision = when (EnterpriseRules.uploadDecision(policy, isLead)) {
+        val upload = EnterpriseRules.uploadDecision(policy, isLead)
+        val decision = when (upload) {
             UploadDecision.Upload -> EnterpriseStore.UPLOAD
             UploadDecision.Ask -> EnterpriseStore.ASK
             // "leads" policy and the number isn't known locally: the worker asks POST /lookup.
             UploadDecision.Skip -> EnterpriseStore.LOOKUP
         }
-        if (!askRep && decision == EnterpriseStore.ASK) return
-        val sheet = askRep && decision != EnterpriseStore.LOOKUP
-        val label = cached?.name ?: contactName ?: EnterpriseRules.maskPhone(e164)
+        // Calls with people who aren't CRM leads stay on the phone: no card, nothing sent.
+        if (decision == EnterpriseStore.ASK) return
+        // Details are asked only for answered lead calls. An unanswered one is logged by itself and the CRM books the next try.
+        val sheet = askRep && EnterpriseRules.needsReview(answered, isLead, upload)
+        val label = cached?.name ?: contactName ?: displayPhoneNumber(e164.removePrefix("+91"), phoneRegion(app))
         val rowId = store.insertCall(ContentValues().apply {
             put("key", key)
             put("direction", if (incoming) "in" else "out")
@@ -426,7 +429,7 @@ internal object Enterprise {
         (dialedLead ?: cached?.leadId)?.let { FollowUpReminders.dropLead(app, it, dueBefore = ended + TimeUnit.HOURS.toMillis(1)) }
         AppLogger.i(TAG, "Call queued for the CRM: decision=$decision, lead=${isLead}, answered=$answered, ${duration}s")
         when (decision) {
-            EnterpriseStore.UPLOAD -> requestUpload(app, SHEET_GRACE_MILLIS + 5_000)
+            EnterpriseStore.UPLOAD -> requestUpload(app, if (sheet) SHEET_GRACE_MILLIS + 5_000 else 0)
             EnterpriseStore.LOOKUP -> requestUpload(app, 30_000)
         }
         if (sheet) notify(app, AFTER_CALL_NOTIFICATION, AFTER_CALL_CHANNEL, app.getString(R.string.enterprise_after_call_title),

@@ -20,7 +20,7 @@
     <string name="enterprise_role_owner">Owner</string>
     <string name="enterprise_policy_all">Your company uploads every call to the CRM.</string>
     <string name="enterprise_policy_leads">Your company uploads calls with CRM leads. Other calls stay on this phone.</string>
-    <string name="enterprise_policy_choose">After each call, you choose: Send to CRM or Keep private.</string>
+    <string name="enterprise_policy_choose">Calls with CRM leads go to the CRM. Other calls stay on this phone.</string>
     <string name="enterprise_queue">%1$d calls waiting to be sent</string>
     <string name="enterprise_masking_note">Lead numbers are masked in QCaller’s screens and notifications. Android’s own call log still stores the full number, and another phone app may show it.</string>
     <string name="enterprise_sync">Sync now</string>
@@ -195,6 +195,16 @@
     <string name="enterprise_keep_private">Keep private</string>
     <string name="enterprise_save">Save</string>
     <string name="enterprise_skip">Skip</string>
+    <!-- Review list of lead calls (replaces one card per call) -->
+    <string name="enterprise_review_calls">Review calls</string>
+    <string name="enterprise_calls_to_review">Calls to review (%1$d)</string>
+    <string name="enterprise_review_done">Done</string>
+    <string name="enterprise_review_empty">No calls with leads in the last 7 days.</string>
+    <string name="enterprise_review_earlier">Earlier</string>
+    <string name="enterprise_review_incoming">Incoming</string>
+    <string name="enterprise_review_outgoing">Outgoing</string>
+    <string name="enterprise_review_not_answered">Not answered</string>
+    <string name="enterprise_review_add_details">Add details</string>
 
     <!-- Errors -->
     <string name="enterprise_error_network">Couldn’t reach the CRM. Check the internet connection and try again.</string>

@@ -231,6 +231,14 @@ internal class EnterpriseStore private constructor(context: Context) :
     fun pendingSheet(hidden: Set<Long> = emptySet()): QueuedCall? =
         query("sheet = 1 AND decision IN ($ASK, $UPLOAD, $DONE) AND id NOT IN (${hidden.joinToString(",")})", null)
 
+    /** Answered lead calls still waiting for their details, newest first: the top of the review list. */
+    fun pendingSheets(): List<QueuedCall> = queryAll("sheet = 1 AND decision IN ($UPLOAD, $DONE)", null)
+
+    /** Lead calls that ended since [since], newest first, for the review list. */
+    fun recentLeadCalls(since: Long): List<QueuedCall> = queryAll(
+        "(lead_id IS NOT NULL OR crm_lead_id IS NOT NULL) AND decision IN ($UPLOAD, $DONE) AND ended_at >= ?", arrayOf(since.toString())
+    )
+
     fun nextUpload(after: Long): QueuedCall? = query("decision IN ($UPLOAD, $LOOKUP) AND id > ?", arrayOf(after.toString()))
 
     fun hasUploads(): Boolean = readableDatabase.rawQuery(
@@ -259,7 +267,8 @@ internal class EnterpriseStore private constructor(context: Context) :
     fun prune(now: Long = System.currentTimeMillis()) {
         val db = writableDatabase
         val day = TimeUnit.DAYS.toMillis(1)
-        db.delete("calls", "decision = $ASK AND ended_at < ?", arrayOf((now - 7 * day).toString()))
+        // Calls with people who aren't leads are no longer asked about; ones waiting from older versions stay private.
+        db.delete("calls", "decision = $ASK", null)
         db.execSQL("UPDATE calls SET sheet = 0 WHERE sheet = 1 AND decision IN ($UPLOAD, $DONE) AND ended_at < ?", arrayOf<Any>(now - day))
         db.delete("calls", "decision IN ($DONE, $FAILED) AND ended_at < ?", arrayOf((now - 30 * day).toString()))
         db.delete("recordings", "finished_at < ?", arrayOf((now - 30 * day).toString()))
@@ -275,6 +284,11 @@ internal class EnterpriseStore private constructor(context: Context) :
         leadsLoaded = true
         changed()
     }
+
+    private fun queryAll(selection: String, args: Array<String>?): List<QueuedCall> =
+        readableDatabase.query("calls", null, selection, args, null, null, "ended_at DESC", "200").use { cursor ->
+            buildList { while (cursor.moveToNext()) add(cursor.toCall()) }
+        }
 
     private fun query(selection: String, args: Array<String>?): QueuedCall? =
         readableDatabase.query("calls", null, selection, args, null, null, "id", "1").use { if (it.moveToFirst()) it.toCall() else null }

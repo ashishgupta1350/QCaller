@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Search
@@ -486,6 +487,7 @@ internal fun LeadsHome(
                     }
                 }
             }
+            IconButton(onClick = { Enterprise.reviewRequests.value++ }) { Icon(Icons.Outlined.History, stringResource(R.string.enterprise_review_calls)) }
             IconButton(onClick = { showActivity = true }) { Icon(Icons.Outlined.BarChart, stringResource(R.string.enterprise_daily_activity)) }
         }
         if (section == LeadsSection.All) Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp),
@@ -642,6 +644,7 @@ internal fun LeadDialog(viewModel: EnterpriseViewModel, account: EnterpriseAccou
                         state.detail?.lead?.let { lead ->
                             Text(listOfNotNull(lead.source, lead.projectName, lead.shownPhone(context)).joinToString(" · "),
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            FormTag(lead.formName)
                         }
                     }
                     IconButton(onClick = viewModel::closeLead) { Icon(Icons.Outlined.Close, stringResource(R.string.general_close)) }
@@ -902,7 +905,7 @@ internal fun followUpDateTime(context: Context, at: Long): String =
 
 private val fallbackStages = listOf("new", "contacted", "interested", "visit_booked", "visit_done", "negotiation", "booked", "lost")
 
-private fun stages(settings: EnterpriseSettings?): List<StageOption> =
+internal fun stages(settings: EnterpriseSettings?): List<StageOption> =
     settings?.stages?.takeIf(List<StageOption>::isNotEmpty)
         ?: fallbackStages.map { StageOption(it, it.replace('_', ' ').replaceFirstChar(Char::uppercase)) }
 
@@ -977,7 +980,7 @@ private fun LostReasonDialog(onDismiss: () -> Unit, onConfirm: (String) -> Unit)
 /** Quick follow-up times plus a date and time picker. [onPick] gets null to clear the follow-up. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FollowUpChooser(enabled: Boolean, allowClear: Boolean, selected: Long? = null, onPick: (Long?) -> Unit) {
+internal fun FollowUpChooser(enabled: Boolean, allowClear: Boolean, selected: Long? = null, onPick: (Long?) -> Unit) {
     val context = LocalContext.current
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterChip(false, { onPick(System.currentTimeMillis() + TimeUnit.HOURS.toMillis(1)) }, enabled = enabled,
@@ -1014,109 +1017,4 @@ private fun pickDateTime(context: Context, onPick: (Long?) -> Unit) {
     }, now.get(Calendar.YEAR), now.get(Calendar.MONTH), now.get(Calendar.DAY_OF_MONTH)).apply {
         datePicker.minDate = now.timeInMillis - 1000
     }.show()
-}
-
-// ---------------------------------------------------------------- After-call sheet
-
-@Composable
-internal fun EnterpriseAfterCall() {
-    val context = LocalContext.current
-    val session = remember(context) { EnterpriseSession.get(context) }
-    val account by session.account.collectAsStateWithLifecycle()
-    val current = account ?: return
-    val store = remember(context) { EnterpriseStore.get(context) }
-    val requests by Enterprise.sheetRequests.collectAsStateWithLifecycle()
-    var hidden by remember(requests) { mutableStateOf(emptySet<Long>()) }
-    val pending by produceState<QueuedCall?>(null, store, hidden) {
-        store.revisions.collect { value = withContext(Dispatchers.IO) { runCatching { store.pendingSheet(hidden) }.getOrNull() } }
-    }
-    val call = pending?.takeIf { it.rowId !in hidden } ?: return
-    key(call.rowId) {
-        AfterCallDialog(call, current.settings) { hidden = hidden + call.rowId }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun AfterCallDialog(call: QueuedCall, settings: EnterpriseSettings?, onHide: () -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var answered by rememberSaveable { mutableStateOf(call.answered) }
-    var stage by rememberSaveable { mutableStateOf<String?>(null) }
-    var lostReason by rememberSaveable { mutableStateOf("") }
-    var budget by rememberSaveable { mutableStateOf("") }
-    var configuration by rememberSaveable { mutableStateOf("") }
-    var followUpSet by rememberSaveable { mutableStateOf(false) }
-    var followUpAt by rememberSaveable { mutableStateOf<Long?>(null) }
-    var note by rememberSaveable { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    val ask = call.decision == EnterpriseStore.ASK
-
-    fun run(action: suspend () -> Unit) {
-        busy = true
-        scope.launch {
-            try {
-                action()
-            } finally {
-                busy = false
-            }
-        }
-    }
-
-    fun submit(send: Boolean?) {
-        val answer = AfterCallAnswer(
-            sendToCrm = send, answered = answered, stage = stage,
-            lostReason = lostReason.trim().takeIf { stage == "lost" && it.isNotEmpty() },
-            budget = budget.trim().takeIf(String::isNotEmpty),
-            configuration = configuration.trim().takeIf(String::isNotEmpty),
-            followUpSet = followUpSet, followUpAt = followUpAt, note = note
-        )
-        run { Enterprise.answerSheet(context, call, answer) }
-    }
-
-    AlertDialog(
-        onDismissRequest = onHide,
-        title = { Text(stringResource(R.string.enterprise_after_call_title)) },
-        text = {
-            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(call.label, style = MaterialTheme.typography.titleMedium)
-                Text(stringResource(R.string.enterprise_answered_question), style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ChoiceChip(answered, { answered = true }, { Text(stringResource(R.string.enterprise_yes)) }, enabled = call.crmCallId == null)
-                    ChoiceChip(!answered, { answered = false }, { Text(stringResource(R.string.enterprise_no)) }, enabled = call.crmCallId == null)
-                }
-                Text(stringResource(R.string.enterprise_stage), style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    stages(settings).filter { it.id != "new" }.forEach { option ->
-                        ChoiceChip(stage == option.id, { stage = if (stage == option.id) null else option.id }, { Text(option.label) })
-                    }
-                }
-                if (stage == "lost") OutlinedTextField(lostReason, { lostReason = it.take(500) }, Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
-                    label = { Text(stringResource(R.string.enterprise_lost_reason)) })
-                OutlinedTextField(budget, { budget = it.take(120) }, Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, singleLine = true,
-                    label = { Text(stringResource(needLabels(settings).budget)) })
-                OutlinedTextField(configuration, { configuration = it.take(120) }, Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, singleLine = true,
-                    label = { Text(stringResource(needLabels(settings).configurationHint)) })
-                Text(stringResource(if (stage == "visit_booked" && settings?.agency != true) R.string.enterprise_site_visit_time else R.string.enterprise_follow_up),
-                    style = MaterialTheme.typography.labelLarge)
-                FollowUpChooser(enabled = true, allowClear = followUpSet, selected = followUpAt) { at ->
-                    followUpSet = at != null
-                    followUpAt = at
-                }
-                OutlinedTextField(note, { note = it.take(2000) }, Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
-                    label = { Text(stringResource(R.string.enterprise_note)) })
-                if (ask) Text(stringResource(R.string.enterprise_choose_explanation), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = !busy && (stage != "lost" || lostReason.isNotBlank()), onClick = { submit(if (ask) true else null) }) {
-                Text(stringResource(if (ask) R.string.enterprise_send_to_crm else R.string.enterprise_save))
-            }
-        },
-        dismissButton = {
-            TextButton(enabled = !busy, onClick = { if (ask) submit(false) else run { Enterprise.skipSheet(context, call) } }) {
-                Text(stringResource(if (ask) R.string.enterprise_keep_private else R.string.enterprise_skip))
-            }
-        }
-    )
 }

@@ -91,6 +91,10 @@ internal object EnterpriseRules {
         return if (digits.length == 10 && digits[0] in '6'..'9') "+91$digits" else null
     }
 
+    /** Short tag for a Meta lead form, the CRM's formTag: "Invert | App Development" becomes "App Development". */
+    fun formTag(formName: String?): String? =
+        formName?.split('|')?.map(String::trim)?.lastOrNull(String::isNotEmpty)?.take(40)
+
     /** First 2 digits, X for the middle, last 3 digits (the server's maskPhone). Indian numbers drop +91. */
     fun maskPhone(e164: String): String {
         val national = if (e164.startsWith("+91")) e164.drop(3) else e164.removePrefix("+")
@@ -136,6 +140,13 @@ internal object EnterpriseRules {
         // Calls with CRM leads always go to the CRM; the rep is asked only about other calls.
         UploadPolicy.Choose -> if (isCrmLead) UploadDecision.Upload else UploadDecision.Ask
     }
+
+    /**
+     * Whether a finished call goes into the review list for details. Only answered calls with CRM leads do: a missed or
+     * unanswered call has nothing to tell, and calls with other people stay off the list (and off the CRM).
+     */
+    fun needsReview(answered: Boolean, isCrmLead: Boolean, decision: UploadDecision): Boolean =
+        answered && isCrmLead && decision == UploadDecision.Upload
 
     /** The Content-Type the CRM accepts for a recording, or null when the format can't be uploaded. */
     fun audioType(fileName: String, reported: String?): String? {
